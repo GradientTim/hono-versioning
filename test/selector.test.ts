@@ -211,3 +211,85 @@ describe('header strategy', () => {
     expect(await json(response)).toEqual({ version: 1 })
   })
 })
+
+describe('header strategy Vary', () => {
+  const send = (app: App, path: string, version?: string) => {
+    const headers = new Headers()
+    if (version !== undefined) {
+      headers.set('X-API-Version', version)
+    }
+    return app.request(path, { headers })
+  }
+
+  test('is set on version responses', async () => {
+    const app = build({ type: 'header' })
+
+    expect((await send(app, '/users', 'v1')).headers.get('Vary')).toBe('X-API-Version')
+    // The default version is picked because of the missing header, so it varies too.
+    expect((await send(app, '/users')).headers.get('Vary')).toBe('X-API-Version')
+  })
+
+  test('uses the custom header name', async () => {
+    const app = build({ type: 'header', headerName: 'Accept-Version' })
+
+    const response = await app.request('/users', { headers: { 'Accept-Version': 'v1' } })
+    expect(response.headers.get('Vary')).toBe('Accept-Version')
+  })
+
+  test('is set on not found responses of the selected version', async () => {
+    const app = build({ type: 'header' })
+
+    const response = await send(app, '/missing', 'v1')
+    expect(response.status).toBe(HttpStatus.NOT_FOUND)
+    expect(response.headers.get('Vary')).toBe('X-API-Version')
+  })
+
+  test('keeps the Vary values of the version app', async () => {
+    const v1 = new Hono().get('/users', (context) => {
+      context.header('Vary', 'Accept-Encoding')
+      return context.text('v1')
+    })
+    const app = versioning({ versions: { v1 }, defaultVersion: 'v1', strategy: { type: 'header' } })
+
+    expect((await send(app, '/users', 'v1')).headers.get('Vary')).toBe('Accept-Encoding, X-API-Version')
+  })
+
+  test('is not duplicated when the version app already varies on it', async () => {
+    const v1 = new Hono().get('/users', (context) => {
+      context.header('Vary', 'x-api-version')
+      return context.text('v1')
+    })
+    const app = versioning({ versions: { v1 }, defaultVersion: 'v1', strategy: { type: 'header' } })
+
+    expect((await send(app, '/users', 'v1')).headers.get('Vary')).toBe('x-api-version')
+  })
+
+  test('is set when the default error handler throws', async () => {
+    const app = build({ type: 'header' })
+
+    const response = await send(app, '/users', 'v9')
+    expect(response.status).toBe(HttpStatus.BAD_REQUEST)
+    expect(response.headers.get('Vary')).toBe('X-API-Version')
+  })
+
+  test('is set once when onError builds the response from the context', async () => {
+    const app = build({ type: 'header', onError: (context) => context.json({ error: true }, HttpStatus.BAD_REQUEST) })
+
+    expect((await send(app, '/users', 'v9')).headers.get('Vary')).toBe('X-API-Version')
+  })
+
+  test('is set when onError returns a plain Response', async () => {
+    const app = build({ type: 'header', onError: () => new Response('custom', { status: HttpStatus.BAD_REQUEST }) })
+
+    expect((await send(app, '/users', 'v9')).headers.get('Vary')).toBe('X-API-Version')
+  })
+})
+
+describe('query strategy Vary', () => {
+  test('is not set because the version is part of the URL', async () => {
+    const app = build({ type: 'query' })
+
+    expect((await app.request('/users?version=v1')).headers.get('Vary')).toBeNull()
+    expect((await app.request('/users?version=v9')).headers.get('Vary')).toBeNull()
+  })
+})

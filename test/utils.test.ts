@@ -3,7 +3,15 @@ import { describe, expect, test } from 'bun:test'
 import { inspectRoutes } from 'hono/dev'
 import { Hono } from 'hono'
 
-import { deepMerge, registerRoutes, strategySelectorName, versionErrorReason } from '~/utils'
+import {
+  deepMerge,
+  handleVaryHttpHeader,
+  registerRoutes,
+  setVaryHttpHeader,
+  strategySelectorName,
+  versionErrorReason,
+} from '~/utils'
+import { HttpStatus } from '~/constants'
 
 describe('versionErrorReason', () => {
   test('reports missing when nothing was sent', () => {
@@ -27,6 +35,72 @@ describe('strategySelectorName', () => {
   test('uses custom names', () => {
     expect(strategySelectorName({ type: 'header', headerName: 'Accept-Version' })).toBe('Accept-Version')
     expect(strategySelectorName({ type: 'query', queryName: 'api' })).toBe('api')
+  })
+})
+
+describe('setVaryHttpHeader', () => {
+  function varyAfter(existing: string | null) {
+    const response = new Response(null)
+    if (existing !== null) {
+      response.headers.set('Vary', existing)
+    }
+    setVaryHttpHeader(response, 'X-API-Version')
+    return response.headers.get('Vary')
+  }
+
+  test('sets the header when none exists', () => {
+    expect(varyAfter(null)).toBe('X-API-Version')
+  })
+
+  test('appends to an existing list', () => {
+    expect(varyAfter('Accept-Encoding')).toBe('Accept-Encoding, X-API-Version')
+  })
+
+  test('does not add a name that is already listed', () => {
+    expect(varyAfter('X-API-Version')).toBe('X-API-Version')
+    expect(varyAfter('Accept-Encoding,X-API-Version')).toBe('Accept-Encoding,X-API-Version')
+  })
+
+  test('compares names case-insensitively', () => {
+    expect(varyAfter('x-api-version')).toBe('x-api-version')
+  })
+
+  test('does not treat a longer name as a match', () => {
+    expect(varyAfter('X-API-Version-Extra')).toBe('X-API-Version-Extra, X-API-Version')
+  })
+
+  test('leaves a wildcard untouched', () => {
+    expect(varyAfter('*')).toBe('*')
+    expect(varyAfter('Accept, *')).toBe('Accept, *')
+  })
+})
+
+describe('handleVaryHttpHeader', () => {
+  test('works on redirect responses', () => {
+    // Per spec their headers are immutable (Workers, browsers); Bun does not enforce that.
+    const redirect = Response.redirect('https://example.com/')
+
+    const response = handleVaryHttpHeader(redirect, 'X-API-Version')
+    expect(response.status).toBe(redirect.status)
+    expect(response.headers.get('Location')).toBe('https://example.com/')
+    expect(response.headers.get('Vary')).toBe('X-API-Version')
+  })
+
+  test('keeps status, headers and body', async () => {
+    const original = new Response('body', { status: HttpStatus.CREATED, headers: { 'X-Custom': 'yes' } })
+
+    const response = handleVaryHttpHeader(original, 'X-API-Version')
+    expect(response.status).toBe(HttpStatus.CREATED)
+    expect(response.headers.get('X-Custom')).toBe('yes')
+    expect(await response.text()).toBe('body')
+  })
+
+  test('returns responses the Response constructor cannot copy unchanged', () => {
+    // A WebSocket upgrade (101) cannot be constructed with `new Response`, so it is faked here.
+    const upgrade = { status: 101, body: null, headers: new Headers() } as unknown as Response
+
+    expect(handleVaryHttpHeader(upgrade, 'X-API-Version')).toBe(upgrade)
+    expect(upgrade.headers.get('Vary')).toBeNull()
   })
 })
 

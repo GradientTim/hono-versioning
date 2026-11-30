@@ -14,3 +14,6 @@ export const HttpStatus = {
   NOT_FOUND: 404,
   IM_A_TEAPOT: 418,
 } as const satisfies Record<string, ContentfulStatusCode>
+
+export const MIN_INITIALIZER_HTTP_STATUS_CODE = 200
+export const MAX_INITIALIZER_HTTP_STATUS_CODE = 599

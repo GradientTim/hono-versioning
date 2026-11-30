@@ -1,3 +1,5 @@
+import { createHonoAlias } from '~/utils'
+
 import type { StrategySetup } from './types'
 
 /**
@@ -9,6 +11,10 @@ export function applyUriStrategy({ app, versions, defaultVersionApp, redirectDef
   }
 
   if (redirectDefault) {
-    app.route('/', defaultVersionApp)
+    // The default version is mounted again at `/` through wrapped handlers.
+    // Mounting it with `app.route('/', defaultVersionApp)` would reuse the original
+    // handlers and their `describeRoute` metadata, so tools like hono-openapi would
+    // document every default route twice (`/v1/users` and `/users`).
+    app.route('/', createHonoAlias(defaultVersionApp))
   }
 }

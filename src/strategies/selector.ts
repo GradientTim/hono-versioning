@@ -1,6 +1,7 @@
 import type { Context } from 'hono'
 
 import {
+  handleVaryHttpHeader,
   optionalExecutionContext,
   readStrategyVersion,
   registerRoutes,
@@ -21,7 +22,7 @@ export function applySelectorStrategy(setup: StrategySetup, strategy: SelectorVe
   const onError = strategy.onError ?? defaultVersionErrorHandler
   const name = strategySelectorName(strategy)
 
-  const dispatch = (context: Context) => {
+  const dispatch = async (context: Context) => {
     const raw = readStrategyVersion(context, strategy, name)
 
     let versionApp = undefined
@@ -33,15 +34,29 @@ export function applySelectorStrategy(setup: StrategySetup, strategy: SelectorVe
 
     if (!versionApp) {
       const reason = versionErrorReason(raw)
-      return onError(context, {
+      if (strategy.type === 'header') {
+        // Prepared on the context so it also reaches responses built from it when `onError` throws
+        // (Hono's error handler uses `c.newResponse`, which merges these headers) or returns `c.json()` etc.
+        context.header('Vary', name, { append: true })
+      }
+      let errorResponse = await onError(context, {
         ...reason,
         strategy: strategy.type,
         name,
         available: versionKeys,
       })
+      if (strategy.type === 'header') {
+        errorResponse = handleVaryHttpHeader(errorResponse, name)
+      }
+      return errorResponse
     }
 
-    return versionApp.fetch(context.req.raw, context.env, optionalExecutionContext(context))
+    let appResponse = await versionApp.fetch(context.req.raw, context.env, optionalExecutionContext(context))
+    if (strategy.type === 'header') {
+      appResponse = handleVaryHttpHeader(appResponse, name)
+    }
+
+    return appResponse
   }
 
   registerRoutes(
