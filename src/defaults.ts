@@ -37,6 +37,7 @@ export const defaultExposeAtValidVersion = false
 export const defaultVersioningOptions: VersioningOptions<Record<string, Hono>> = {
   versions: {},
   defaultVersion: '',
+  aliases: {},
   strategy: { type: 'uri' },
   exposeVersion: {
     exposeAtDefaultVersion: defaultExposeAtDefaultVersion,

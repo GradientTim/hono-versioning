@@ -198,3 +198,69 @@ describe('options', () => {
     expectTypeOf(() => versioning({ versions: { v1, v2 }, defaultVersion: 'v3' })).toBeFunction()
   })
 })
+
+describe('aliases', () => {
+  const { v1, v2 } = createVersionApps()
+
+  test('only accepts registered versions as alias targets', () => {
+    const versions = { v1, v2 }
+    // @ts-expect-error v3 is not registered
+    expectTypeOf(() => versioning({ versions, defaultVersion: 'v2', aliases: { latest: 'v3' } })).toBeFunction()
+  })
+
+  test('exposes each alias under its path with the uri strategy', () => {
+    const app = versioning({ versions: { v1, v2 }, defaultVersion: 'v2', aliases: { latest: 'v2', stable: 'v1' } })
+    const client = hc<typeof app>('http://localhost')
+
+    expectTypeOf<InferResponseType<typeof client.latest.posts.$get>>().toEqualTypeOf<{
+      version: number
+      posts: string[]
+    }>()
+    expectTypeOf<InferResponseType<typeof client.stable.users.$get>>().toEqualTypeOf<{ version: number }>()
+    expectTypeOf(client.stable.users.$post).toBeFunction()
+    // @ts-expect-error stable (v1) has no /posts
+    void client.stable.posts
+  })
+
+  test('accepts aliases as header values', () => {
+    const app = versioning({
+      versions: { v1, v2 },
+      defaultVersion: 'v2',
+      aliases: { latest: 'v2' },
+      strategy: { type: 'header' },
+    })
+    const client = hc<typeof app>('http://localhost')
+
+    type Args = Parameters<typeof client.posts.$get>[0]
+    expectTypeOf<{ header: { 'X-API-Version': 'latest' } }>().toExtend<Args>()
+    expectTypeOf<{ header: { 'X-API-Version': 'stable' } }>().not.toExtend<Args>()
+  })
+
+  test('accepts aliases as query values', () => {
+    const app = versioning({
+      versions: { v1, v2 },
+      defaultVersion: 'v2',
+      aliases: { stable: 'v1' },
+      strategy: { type: 'query' },
+    })
+    const client = hc<typeof app>('http://localhost')
+
+    expectTypeOf<{ query: { version: 'stable' } }>().toExtend<Parameters<typeof client.users.$post>[0]>()
+    // The stable alias (v1) has no /posts, so only v2 selects it
+    expectTypeOf<{ query: { version: 'stable' } }>().not.toExtend<Parameters<typeof client.posts.$get>[0]>()
+  })
+
+  test('accepts aliases in the Accept header', () => {
+    const app = versioning({
+      versions: { v1, v2 },
+      defaultVersion: 'v2',
+      aliases: { latest: 'v2' },
+      strategy: { type: 'mediaType', vendor: 'example' },
+    })
+    const client = hc<typeof app>('http://localhost')
+
+    type Args = Parameters<typeof client.posts.$get>[0]
+    expectTypeOf<{ header: { Accept: 'application/vnd.example.latest+json' } }>().toExtend<Args>()
+    expectTypeOf<{ header: { Accept: 'application/vnd.example.stable+json' } }>().not.toExtend<Args>()
+  })
+})

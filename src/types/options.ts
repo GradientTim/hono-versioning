@@ -43,6 +43,16 @@ export interface VersioningOptions<TVersions extends Record<string, Hono>> {
   defaultVersion: keyof TVersions & string
 
   /**
+   * Extra names that resolve to a registered version, e.g. `{ latest: 'v3', stable: 'v2' }`.
+   *
+   * Clients can request an alias wherever they would send a version (`/latest/users`, `X-API-Version: stable`, ...).
+   * Alias names must not clash with a version key. The exposed version header always carries the real version key.
+   *
+   * @default {}
+   */
+  aliases: Record<string, keyof TVersions & string>
+
+  /**
    * Defines the versioning strategy used to determine how versions are generated,
    * compared, or applied.
    */

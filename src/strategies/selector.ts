@@ -19,8 +19,10 @@ import type { StrategySetup } from './types'
  * `Accept` media type or subdomain.
  */
 export function applySelectorStrategy(setup: StrategySetup, strategy: SelectorVersioningStrategy) {
-  const { app, versions, versionKeys, defaultVersion, defaultVersionApp, redirectDefault, exposeVersion } = setup
+  const { app, versions, versionKeys, aliases, defaultVersion, defaultVersionApp, redirectDefault, exposeVersion } =
+    setup
   const versionApps = new Map(versions.map((version) => [version.version, version.app]))
+  const aliasVersions = new Map(aliases.map((alias) => [alias.alias, alias.version]))
   const onError = strategy.onError ?? defaultVersionErrorHandler
   const name = strategySelectorName(strategy)
   // Header and Accept values are not part of the cache key, so responses must vary on them.
@@ -30,7 +32,9 @@ export function applySelectorStrategy(setup: StrategySetup, strategy: SelectorVe
   // Picks the app for the requested version, falling back to the default version when none was sent.
   const selectVersion = (raw: string | undefined) => {
     if (raw !== undefined) {
-      return { versionApp: versionApps.get(raw), version: raw, exposed: exposeVersion.atValidVersion }
+      // Aliases resolve to their version, so the exposed header names the version that answered.
+      const version = aliasVersions.get(raw) ?? raw
+      return { versionApp: versionApps.get(version), version, exposed: exposeVersion.atValidVersion }
     }
     if (redirectDefault) {
       return { versionApp: defaultVersionApp, version: defaultVersion, exposed: exposeVersion.atDefaultVersion }

@@ -10,6 +10,7 @@ import type { StrategySetup } from './types'
 export function applyUriStrategy({
   app,
   versions,
+  aliases,
   defaultVersion,
   defaultVersionApp,
   redirectDefault,
@@ -23,6 +24,15 @@ export function applyUriStrategy({
       app.use(`/${version.version}/*`, exposeVersionMiddleware(headerName, version.version))
     }
     app.route(`/${version.version}`, version.app)
+  }
+
+  for (const alias of aliases) {
+    if (atValidVersion) {
+      app.use(`/${alias.alias}/*`, exposeVersionMiddleware(headerName, alias.version))
+    }
+    // Mounted through wrapped handlers for the same reason as the default version below: tools reading
+    // `describeRoute` would otherwise document every aliased route twice, e.g. `/v3/users` and `/latest/users`.
+    app.route(`/${alias.alias}`, createHonoAlias(alias.app))
   }
 
   if (redirectDefault) {

@@ -14,6 +14,33 @@ import type { defaultVersioningHeaderName, defaultVersioningQueryName } from '~/
 export type SchemaOf<TType> = TType extends Hono<any, infer TSchema, any> ? TSchema : never
 
 /**
+ * The version map extended with every alias, each mapped to the app of the version it points to.
+ *
+ * Passing it to the schema types makes aliases show up in the typed client like versions,
+ * e.g. `client.latest.users.$get()` or `{ header: { 'X-API-Version': 'latest' } }`.
+ *
+ * @template TVersions Mapping of version keys to Hono applications.
+ * @template TAliases Mapping of alias names to version keys.
+ */
+export type WithAliases<
+  TVersions extends Record<string, Hono<any, any, any>>,
+  TAliases extends Record<string, keyof TVersions>,
+> = TVersions & { [TAlias in keyof TAliases & string]: TVersions[TAliases[TAlias]] }
+
+/**
+ * The values that select {@link TKey}: the version key itself and every alias pointing to it.
+ *
+ * Selector strategies add aliases to the accepted values of their version instead of adding a schema per alias,
+ * so every path keeps one schema per version.
+ *
+ * @template TKey Version key, e.g. `v3`.
+ * @template TAliases Mapping of alias names to version keys.
+ */
+export type VersionValue<TKey extends string, TAliases> =
+  | TKey
+  | { [TAlias in keyof TAliases & string]: TAliases[TAlias] extends TKey ? TAlias : never }[keyof TAliases & string]
+
+/**
  * Produces a schema type whose operations accept additional version input.
  *
  * For each path and method in the provided schema, this type preserves the
@@ -66,14 +93,19 @@ export type StrategyInput<TType, TName extends string, TVersion extends string> 
  * @template TVersions Record of version keys mapped to Hono applications.
  * @template TType Selector location, either "header" or "query".
  * @template TName Name of the header or query parameter used to select a version.
+ * @template TAliases Mapping of alias names to version keys, accepted as values next to the version key.
  */
 export type SelectorSchema<
   TVersions extends Record<string, Hono<any, any, any>>,
   TType extends 'header' | 'query',
   TName extends string,
+  TAliases = {},
 > = Extract<
   {
-    [TKey in keyof TVersions & string]: WithVersionInput<SchemaOf<TVersions[TKey]>, StrategyInput<TType, TName, TKey>>
+    [TKey in keyof TVersions & string]: WithVersionInput<
+      SchemaOf<TVersions[TKey]>,
+      StrategyInput<TType, TName, VersionValue<TKey, TAliases>>
+    >
   }[keyof TVersions & string],
   Schema
 >
@@ -132,16 +164,24 @@ export type ParameterAccept<
  * @template TVersions Record of version keys mapped to Hono applications.
  * @template TFormat Whether the version is read from a vendor media type or a media type parameter.
  * @template TValue The vendor or parameter name.
+ * @template TAliases Mapping of alias names to version keys, accepted next to the version key.
  */
 export type AcceptSchema<
   TVersions extends Record<string, Hono<any, any, any>>,
   TFormat extends 'vendor' | 'parameter',
   TValue extends string,
+  TAliases = {},
 > = Extract<
   {
     [TKey in keyof TVersions & string]: WithVersionInput<
       SchemaOf<TVersions[TKey]>,
-      { header: { Accept: TFormat extends 'vendor' ? VendorAccept<TValue, TKey> : ParameterAccept<TValue, TKey> } }
+      {
+        header: {
+          Accept: TFormat extends 'vendor'
+            ? VendorAccept<TValue, VersionValue<TKey, TAliases>>
+            : ParameterAccept<TValue, VersionValue<TKey, TAliases>>
+        }
+      }
     >
   }[keyof TVersions & string],
   Schema
@@ -155,16 +195,18 @@ export type AcceptSchema<
  * @template TVersions Record of version keys mapped to Hono applications.
  * @template TParameter Inferred `parameter` option, `never` when not set.
  * @template TVendor Inferred `vendor` option, `never` when not set.
+ * @template TAliases Mapping of alias names to version keys.
  */
 export type MediaTypeSchema<
   TVersions extends Record<string, Hono<any, any, any>>,
   TParameter extends string,
   TVendor extends string,
+  TAliases = {},
 > = [TVendor] extends [never]
   ? [TParameter] extends [never]
     ? SharedPathSchema<TVersions>
-    : AcceptSchema<TVersions, 'parameter', TParameter>
-  : AcceptSchema<TVersions, 'vendor', TVendor>
+    : AcceptSchema<TVersions, 'parameter', TParameter, TAliases>
+  : AcceptSchema<TVersions, 'vendor', TVendor, TAliases>
 
 /**
  * Resolves to the provided name type when it is available, otherwise to a fallback name.
@@ -186,6 +228,9 @@ export type NameOr<TName extends string, TFallback extends string> = [TName] ext
  * - When `TType` is `"subdomain"`, all versions share the same paths without extra input.
  * - For the `"uri"` strategy, each version is mounted under its key, the default version at the root.
  *
+ * Aliases are accepted as version values by the selector strategies and mounted under their own path by the
+ * `"uri"` strategy. The subdomain strategy has no version input, so aliases don't change its schema.
+ *
  * If no explicit selector name is provided, the corresponding default name is used
  * for header or query based version selection.
  *
@@ -194,6 +239,7 @@ export type NameOr<TName extends string, TFallback extends string> = [TName] ext
  * @template TType Version selection strategy.
  * @template TName Optional header, query or media type parameter name used to select a version.
  * @template TVendor Optional vendor name of the media type strategy.
+ * @template TAliases Optional mapping of alias names to version keys.
  */
 export type VersionSchema<
   TVersions extends Record<string, Hono<any, any, any>>,
@@ -201,15 +247,16 @@ export type VersionSchema<
   TType extends string,
   TName extends string,
   TVendor extends string = never,
+  TAliases extends Record<string, keyof TVersions> = {},
 > = TType extends 'header'
-  ? SelectorSchema<TVersions, 'header', NameOr<TName, typeof defaultVersioningHeaderName>>
+  ? SelectorSchema<TVersions, 'header', NameOr<TName, typeof defaultVersioningHeaderName>, TAliases>
   : TType extends 'query'
-    ? SelectorSchema<TVersions, 'query', NameOr<TName, typeof defaultVersioningQueryName>>
+    ? SelectorSchema<TVersions, 'query', NameOr<TName, typeof defaultVersioningQueryName>, TAliases>
     : TType extends 'mediaType'
-      ? MediaTypeSchema<TVersions, TName, TVendor>
+      ? MediaTypeSchema<TVersions, TName, TVendor, TAliases>
       : TType extends 'subdomain'
         ? SharedPathSchema<TVersions>
-        : VersionedSchema<TVersions, TDefault>
+        : VersionedSchema<WithAliases<TVersions, TAliases>, TDefault>
 
 /**
  * Represents the combined route schema for a set of versioned Hono applications.
