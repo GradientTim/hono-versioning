@@ -14,6 +14,8 @@ export interface ResolvedDeprecation {
   version: string | undefined
   deprecatedAt: Date | undefined
   sunsetAt: Date | undefined
+  link: string | undefined
+  sunsetLink: string | undefined
   afterSunset: AfterSunsetBehavior
   onDeprecated: DeprecationHandler | undefined
   /** Headers set when the response doesn't have them yet, e.g. `Deprecation` and `Sunset`. */
@@ -102,6 +104,8 @@ export function resolveDeprecation(
     version,
     deprecatedAt,
     sunsetAt,
+    link: options.link,
+    sunsetLink: options.sunsetLink,
     afterSunset: options.afterSunset ?? 'continue',
     onDeprecated: options.onDeprecated,
     headers,

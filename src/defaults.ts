@@ -20,6 +20,11 @@ export const defaultVersioningQueryName = 'version'
 export const defaultExposeVersionHeaderName = defaultVersioningHeaderName
 
 /**
+ * Default path of the discovery endpoint.
+ */
+export const defaultDiscoveryPath = '/versions'
+
+/**
  * Whether default-version responses expose the version by default.
  */
 export const defaultExposeAtDefaultVersion = true
@@ -44,6 +49,7 @@ export const defaultVersioningOptions: VersioningOptions<Record<string, Hono>> =
     exposeAtValidVersion: defaultExposeAtValidVersion,
   },
   deprecations: {},
+  discovery: false,
 }
 
 /**

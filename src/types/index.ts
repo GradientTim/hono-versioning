@@ -1,4 +1,5 @@
 export * from './deprecation'
+export * from './discovery'
 export * from './options'
 export * from './schema'
 export * from './strategy'

@@ -2,8 +2,24 @@ import type { BlankEnv } from 'hono/types'
 import type { HonoOptions } from 'hono/hono-base'
 import { Hono, type Env } from 'hono'
 
-import { deepMerge, resolveAliases, resolveDeprecations, resolveExposeVersion } from '~/utils'
-import type { BuilderVersioningOptions, InferableVersioningStrategy, VersionSchema, VersioningStrategy } from '~/types'
+import {
+  assertUriDiscoveryPath,
+  buildVersionsInfo,
+  deepMerge,
+  registerDiscovery,
+  resolveAliases,
+  resolveDeprecations,
+  resolveDiscovery,
+  resolveExposeVersion,
+} from '~/utils'
+import type {
+  BuilderVersioningOptions,
+  DiscoveryOptions,
+  DiscoverySchema,
+  InferableVersioningStrategy,
+  VersionSchema,
+  VersioningStrategy,
+} from '~/types'
 import { applySelectorStrategy, applyUriStrategy, type StrategySetup } from '~/strategies'
 import { defaultVersioningOptions } from '~/defaults'
 
@@ -12,7 +28,8 @@ import { defaultVersioningOptions } from '~/defaults'
  *
  * The default version must be present in the provided versions map. If it is not registered, an error is thrown.
  * The same applies to aliases pointing to unregistered versions, to aliases named like a version, and to
- * deprecations of unregistered versions or with `sunsetAt` before `deprecatedAt`.
+ * deprecations of unregistered versions or with `sunsetAt` before `deprecatedAt`, and to a discovery path that
+ * doesn't start with `/` or, with the uri strategy, starts with a version key or alias.
  *
  * @param options Versioning configuration containing the registered version applications, the default version, and an optional strategy.
  * @param honoOptions Optional Hono application options used when creating the versioning application.
@@ -26,14 +43,24 @@ export function versioning<
   TEnvironment extends Env = BlankEnv,
   const TVendor extends string = never,
   const TAliases extends Record<string, keyof TVersions & string> = {},
+  const TDiscovery extends boolean = false,
+  const TDiscoveryPath extends string = never,
+  TDiscoveryOutput = never,
 >(
-  options: Omit<BuilderVersioningOptions<TVersions>, 'strategy' | 'aliases'> & {
+  options: Omit<BuilderVersioningOptions<TVersions>, 'strategy' | 'aliases' | 'discovery'> & {
     defaultVersion: TDefault
     strategy?: InferableVersioningStrategy<TType, TName, TVendor>
     aliases?: TAliases
+    // Path and transform output are separate type parameters, so they're inferred even with an inline `transform`.
+    discovery?: TDiscovery | DiscoveryOptions<TDiscoveryPath, TDiscoveryOutput>
   },
   honoOptions: Partial<HonoOptions<TEnvironment>> = {}
-): Hono<TEnvironment, VersionSchema<TVersions, TDefault, TType, TName, TVendor, TAliases>, '/'> {
+): Hono<
+  TEnvironment,
+  | VersionSchema<TVersions, TDefault, TType, TName, TVendor, TAliases>
+  | DiscoverySchema<TDiscovery, TDiscoveryPath, TDiscoveryOutput>,
+  '/'
+> {
   const versioningApp = new Hono({ ...honoOptions })
   const _options = deepMerge(defaultVersioningOptions, options)
 
@@ -53,6 +80,8 @@ export function versioning<
     deprecations: resolveDeprecations(_options.deprecations, _options.versions),
   }
 
+  applyDiscovery(setup, _options.discovery, _options.strategy)
+
   switch (_options.strategy.type) {
     case 'uri': {
       applyUriStrategy(setup, _options.strategy)
@@ -69,4 +98,23 @@ export function versioning<
   }
 
   return versioningApp
+}
+
+/**
+ * Registers the discovery endpoint when enabled. Runs before the strategy, so the endpoint is matched first.
+ *
+ * @param setup The resolved versions, aliases and deprecations.
+ * @param option The `discovery` option.
+ * @param strategy The configured strategy.
+ */
+function applyDiscovery(setup: StrategySetup, option: boolean | DiscoveryOptions, strategy: VersioningStrategy) {
+  const discovery = resolveDiscovery(option)
+  if (!discovery) {
+    return
+  }
+  if (strategy.type === 'uri') {
+    assertUriDiscoveryPath(discovery.path, [...setup.versionKeys, ...setup.aliases.map((alias) => alias.alias)])
+  }
+  const info = buildVersionsInfo(setup)
+  registerDiscovery(setup.app, discovery, info)
 }

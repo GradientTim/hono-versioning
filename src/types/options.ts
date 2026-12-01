@@ -1,6 +1,7 @@
 import type { Hono } from 'hono'
 
 import type { VersioningStrategy } from './strategy'
+import type { DiscoveryOptions } from './discovery'
 import type { DeprecationOptions } from './deprecation'
 
 /**
@@ -82,6 +83,17 @@ export interface VersioningOptions<TVersions extends Record<string, Hono>> {
    * @default {}
    */
   deprecations: Partial<Record<keyof TVersions & string, DeprecationOptions>>
+
+  /**
+   * Adds a `GET` endpoint listing the registered versions, the default version, aliases and deprecations, so clients
+   * can discover them at runtime.
+   *
+   * `true` serves `GET /versions`, an object customizes the path and the response body. The endpoint is matched before
+   * the versions, so it takes precedence over a route of the default version on the same path.
+   *
+   * @default false
+   */
+  discovery: boolean | DiscoveryOptions
 }
 
 /**

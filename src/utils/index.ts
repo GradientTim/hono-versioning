@@ -1,6 +1,7 @@
 export * from './aliases'
 export * from './context'
 export * from './deprecation'
+export * from './discovery'
 export * from './error'
 export * from './expose'
 export * from './merge'

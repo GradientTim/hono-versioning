@@ -1,7 +1,11 @@
+import type { JSONParsed } from 'hono/utils/types'
 import type { MergeSchemaPath } from 'hono/types'
 import type { Hono, Schema } from 'hono'
 
-import type { defaultVersioningHeaderName, defaultVersioningQueryName } from '~/defaults'
+import type { defaultDiscoveryPath, defaultVersioningHeaderName, defaultVersioningQueryName } from '~/defaults'
+import type { HttpStatus } from '~/constants'
+
+import type { VersionsInfo } from './discovery'
 
 /**
  * Extracts the schema type associated with a Hono application type.
@@ -273,3 +277,26 @@ export type VersionedSchema<TVersions extends Record<string, Hono<any, any, any>
       [TKey in keyof TVersions & string]: MergeSchemaPath<SchemaOf<TVersions[TKey]>, `/${TKey}`>
     }[keyof TVersions & string]
   | MergeSchemaPath<SchemaOf<TVersions[TDefault]>, '/'>
+
+/**
+ * The schema of the discovery endpoint, `never` when discovery is off.
+ *
+ * The endpoint takes no version input with any strategy, as it answers before a version is picked.
+ *
+ * @template TDiscovery `false` when discovery is off.
+ * @template TPath Inferred `path` option, `never` when not set.
+ * @template TOutput Inferred return type of `transform`, `never` when not set.
+ */
+export type DiscoverySchema<TDiscovery extends boolean, TPath extends string, TOutput> = [TDiscovery] extends [false]
+  ? never
+  : Record<
+      NameOr<TPath, typeof defaultDiscoveryPath>,
+      {
+        $get: {
+          input: {}
+          output: JSONParsed<[TOutput] extends [never] ? VersionsInfo : TOutput>
+          outputFormat: 'json'
+          status: typeof HttpStatus.OK
+        }
+      }
+    >

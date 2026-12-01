@@ -273,3 +273,48 @@ describe('aliases', () => {
     expectTypeOf<{ header: { Accept: 'application/vnd.example.stable+json' } }>().not.toExtend<Args>()
   })
 })
+
+describe('discovery', () => {
+  const { v1, v2 } = createVersionApps()
+
+  test('is not in the schema when off', () => {
+    const app = versioning({ versions: { v1, v2 }, defaultVersion: 'v2' })
+    const client = hc<typeof app>('http://localhost')
+
+    // @ts-expect-error discovery is off
+    void client.versions
+  })
+
+  test('exposes the version list at /versions', () => {
+    const app = versioning({ versions: { v1, v2 }, defaultVersion: 'v2', discovery: true })
+    const client = hc<typeof app>('http://localhost')
+
+    expectTypeOf<InferResponseType<typeof client.versions.$get>>().toEqualTypeOf<{
+      default: string
+      versions: {
+        version: string
+        aliases?: string[]
+        deprecatedAt?: string
+        sunsetAt?: string
+        link?: string
+        sunsetLink?: string
+      }[]
+    }>()
+    expectTypeOf<InferResponseType<typeof client.v1.users.$get>>().toEqualTypeOf<{ version: number }>()
+  })
+
+  test('uses the custom path and transform output', () => {
+    const app = versioning({
+      versions: { v1, v2 },
+      defaultVersion: 'v2',
+      strategy: { type: 'header' },
+      discovery: { path: '/meta', transform: (info) => ({ count: info.versions.length }) },
+    })
+    const client = hc<typeof app>('http://localhost')
+
+    expectTypeOf<InferResponseType<typeof client.meta.$get>>().toEqualTypeOf<{ count: number }>()
+    expectTypeOf<undefined>().toExtend<Parameters<typeof client.meta.$get>[0]>()
+    // @ts-expect-error the default path is not used
+    void client.versions
+  })
+})
