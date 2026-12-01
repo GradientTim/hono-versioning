@@ -2,7 +2,7 @@ import type { BlankEnv } from 'hono/types'
 import type { HonoOptions } from 'hono/hono-base'
 import { Hono, type Env } from 'hono'
 
-import { deepMerge } from '~/utils'
+import { deepMerge, resolveExposeVersion } from '~/utils'
 import type { BuilderVersioningOptions, InferableVersioningStrategy, VersionSchema, VersioningStrategy } from '~/types'
 import { applySelectorStrategy, applyUriStrategy, type StrategySetup } from '~/strategies'
 import { defaultVersioningOptions } from '~/defaults'
@@ -41,8 +41,10 @@ export function versioning<
     app: versioningApp,
     versions: Object.entries(_options.versions).map(([version, app]) => ({ version, app })),
     versionKeys: Object.keys(_options.versions),
+    defaultVersion: _options.defaultVersion,
     defaultVersionApp: _options.versions[_options.defaultVersion],
     redirectDefault: _options.strategy.redirectDefault ?? true,
+    exposeVersion: resolveExposeVersion(_options.exposeVersion, _options.strategy),
   }
 
   switch (_options.strategy.type) {

@@ -52,20 +52,41 @@ export function readStrategyVersion(context: Context, strategy: SelectorVersioni
   throw new Error(`Unhandled strategy '${(strategy as SelectorVersioningStrategy).type}' in readStrategyVersion.`)
 }
 
-export function createHonoAlias(source: Hono): Hono {
+/**
+ * Copies the routes of `source` into a new app through wrapped handlers. `onResponse` can replace responses the
+ * wrapped handlers return.
+ */
+export function createHonoAlias(source: Hono, onResponse?: (response: Response) => Response): Hono {
   // `route()` wraps each handler with the source's `onError`, so the alias keeps it.
   const mounted = new Hono().route('/', source)
   const alias = new Hono()
 
   for (const { method, path, handler } of mounted.routes) {
-    alias.on(method, path, (context, next) => (handler as MiddlewareHandler)(context, next))
+    alias.on(method, path, wrapAliasHandler(handler as MiddlewareHandler, onResponse))
   }
 
   return alias
 }
 
-export function setVaryHttpHeader(response: Response, headerName: string) {
-  const varyValue = response.headers.get('Vary')
+function wrapAliasHandler(
+  handler: MiddlewareHandler,
+  onResponse?: (response: Response) => Response
+): MiddlewareHandler {
+  if (!onResponse) {
+    return (context, next) => handler(context, next)
+  }
+
+  return async (context, next) => {
+    const result = await handler(context, next)
+    if (result instanceof Response) {
+      return onResponse(result)
+    }
+    return result
+  }
+}
+
+export function setVaryHttpHeader(headers: Headers, headerName: string) {
+  const varyValue = headers.get('Vary')
   if (varyValue !== null) {
     const headerKey = headerName.toLowerCase()
     const values = varyValue.split(',').map((value) => value.trim().toLowerCase())
@@ -73,15 +94,20 @@ export function setVaryHttpHeader(response: Response, headerName: string) {
       // Ignore when the Vary header already accepts any value or the headerName is already present.
       return
     }
-    response.headers.set('Vary', `${varyValue}, ${headerName}`)
+    headers.set('Vary', `${varyValue}, ${headerName}`)
     return
   }
-  response.headers.set('Vary', headerName)
+  headers.set('Vary', headerName)
 }
 
-export function handleVaryHttpHeader(originResponse: Response, name: string): Response {
+/**
+ * Runs `mutate` on the response, or on a copy when its headers are immutable.
+ *
+ * Responses with a status outside 200..599 cannot be copied and are returned unchanged.
+ */
+export function mutateResponseHeaders(originResponse: Response, mutate: (headers: Headers) => void): Response {
   try {
-    setVaryHttpHeader(originResponse, name)
+    mutate(originResponse.headers)
     return originResponse
   } catch {
     // Headers are immutable per spec, e.g. `Response.redirect()` or `fetch()` results (Bun does not enforce that).
@@ -97,9 +123,13 @@ export function handleVaryHttpHeader(originResponse: Response, name: string): Re
 
   const response = new Response(body, originResponse)
 
-  setVaryHttpHeader(response, name)
+  mutate(response.headers)
 
   return response
+}
+
+export function handleVaryHttpHeader(originResponse: Response, name: string): Response {
+  return mutateResponseHeaders(originResponse, (headers) => setVaryHttpHeader(headers, name))
 }
 
 /** A parsed `Accept` entry. `hono/accepts` does not export the type, so derive it from `match`. */

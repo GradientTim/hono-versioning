@@ -52,7 +52,7 @@ describe('setVaryHttpHeader', () => {
     if (existing !== null) {
       response.headers.set('Vary', existing)
     }
-    setVaryHttpHeader(response, 'X-API-Version')
+    setVaryHttpHeader(response.headers, 'X-API-Version')
     return response.headers.get('Vary')
   }
 

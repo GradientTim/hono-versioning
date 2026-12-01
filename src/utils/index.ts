@@ -1,5 +1,6 @@
 export * from './context'
 export * from './error'
+export * from './expose'
 export * from './merge'
 export * from './routes'
 export * from './strategy'

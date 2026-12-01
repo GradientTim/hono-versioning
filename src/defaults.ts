@@ -5,17 +5,6 @@ import type { VersionErrorHandler, VersioningOptions } from './types'
 import { HttpStatus } from './constants'
 
 /**
- * Default API versioning configuration used when no custom options are provided.
- * Initializes versioning with an empty registry, no selected default version, and
- * a URI-based version resolution strategy.
- */
-export const defaultVersioningOptions: VersioningOptions<Record<string, Hono>> = {
-  versions: {},
-  defaultVersion: '',
-  strategy: { type: 'uri' },
-}
-
-/**
  * Default HTTP header name used to identify the requested API version.
  */
 export const defaultVersioningHeaderName = 'X-API-Version'
@@ -24,6 +13,36 @@ export const defaultVersioningHeaderName = 'X-API-Version'
  * Default query parameter name used to specify the requested API version.
  */
 export const defaultVersioningQueryName = 'version'
+
+/**
+ * Default response header name used to expose the version, unless the header strategy configures its own `headerName`.
+ */
+export const defaultExposeVersionHeaderName = defaultVersioningHeaderName
+
+/**
+ * Whether default-version responses expose the version by default.
+ */
+export const defaultExposeAtDefaultVersion = true
+
+/**
+ * Whether responses of an explicitly requested version expose the version by default.
+ */
+export const defaultExposeAtValidVersion = false
+
+/**
+ * Default API versioning configuration used when no custom options are provided.
+ * Initializes versioning with an empty registry, no selected default version, and
+ * a URI-based version resolution strategy.
+ */
+export const defaultVersioningOptions: VersioningOptions<Record<string, Hono>> = {
+  versions: {},
+  defaultVersion: '',
+  strategy: { type: 'uri' },
+  exposeVersion: {
+    exposeAtDefaultVersion: defaultExposeAtDefaultVersion,
+    exposeAtValidVersion: defaultExposeAtValidVersion,
+  },
+}
 
 /**
  * Default handler invoked when API version resolution fails.

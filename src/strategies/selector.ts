@@ -1,6 +1,7 @@
 import type { Context } from 'hono'
 
 import {
+  exposeVersionHeader,
   handleVaryHttpHeader,
   optionalExecutionContext,
   readStrategyVersion,
@@ -18,7 +19,7 @@ import type { StrategySetup } from './types'
  * `Accept` media type or subdomain.
  */
 export function applySelectorStrategy(setup: StrategySetup, strategy: SelectorVersioningStrategy) {
-  const { app, versions, versionKeys, defaultVersionApp, redirectDefault } = setup
+  const { app, versions, versionKeys, defaultVersion, defaultVersionApp, redirectDefault, exposeVersion } = setup
   const versionApps = new Map(versions.map((version) => [version.version, version.app]))
   const onError = strategy.onError ?? defaultVersionErrorHandler
   const name = strategySelectorName(strategy)
@@ -26,15 +27,21 @@ export function applySelectorStrategy(setup: StrategySetup, strategy: SelectorVe
   // Query and subdomain versions are part of the URL, which caches already key on.
   const varies = strategy.type === 'header' || strategy.type === 'mediaType'
 
+  // Picks the app for the requested version, falling back to the default version when none was sent.
+  const selectVersion = (raw: string | undefined) => {
+    if (raw !== undefined) {
+      return { versionApp: versionApps.get(raw), version: raw, exposed: exposeVersion.atValidVersion }
+    }
+    if (redirectDefault) {
+      return { versionApp: defaultVersionApp, version: defaultVersion, exposed: exposeVersion.atDefaultVersion }
+    }
+    return { versionApp: undefined, version: raw, exposed: false }
+  }
+
   const dispatch = async (context: Context) => {
     const raw = readStrategyVersion(context, strategy, name)
 
-    let versionApp = undefined
-    if (raw !== undefined) {
-      versionApp = versionApps.get(raw)
-    } else if (redirectDefault) {
-      versionApp = defaultVersionApp
-    }
+    const { versionApp, version, exposed } = selectVersion(raw)
 
     if (!versionApp) {
       const reason = versionErrorReason(raw)
@@ -58,6 +65,9 @@ export function applySelectorStrategy(setup: StrategySetup, strategy: SelectorVe
     let appResponse = await versionApp.fetch(context.req.raw, context.env, optionalExecutionContext(context))
     if (varies) {
       appResponse = handleVaryHttpHeader(appResponse, name)
+    }
+    if (exposed && version) {
+      appResponse = exposeVersionHeader(appResponse, exposeVersion.headerName, version)
     }
 
     return appResponse

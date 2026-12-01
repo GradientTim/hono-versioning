@@ -47,4 +47,45 @@ export interface VersioningOptions<TVersions extends Record<string, Hono>> {
    * compared, or applied.
    */
   strategy: VersioningStrategy
+
+  /**
+   * Sends the version that handled the request as a response header, so clients can tell which version
+   * answered (e.g. when the default version served a request without a version).
+   *
+   * `true` uses the defaults, `false` turns it off, an object customizes the header name and which
+   * responses carry it. Error responses (missing or unknown version) never carry it.
+   *
+   * Browser JavaScript can only read the header when CORS exposes it, e.g.
+   * `cors({ exposeHeaders: ['X-API-Version'] })`.
+   *
+   * @default { exposeAtDefaultVersion: true, exposeAtValidVersion: false }
+   */
+  exposeVersion: boolean | ExposeVersionOptions
+}
+
+/**
+ * Fine-grained configuration for {@link VersioningOptions.exposeVersion}.
+ */
+export interface ExposeVersionOptions {
+  /**
+   * The name of the response header that carries the version.
+   *
+   * @default the strategy's `headerName` with the header strategy, otherwise `X-API-Version`
+   */
+  headerName?: string
+
+  /**
+   * Whether to expose the version on responses of the default version, i.e. when the request
+   * didn't specify a version.
+   *
+   * @default true
+   */
+  exposeAtDefaultVersion?: boolean
+
+  /**
+   * Whether to expose the version on responses of an explicitly requested, registered version.
+   *
+   * @default false
+   */
+  exposeAtValidVersion?: boolean
 }
