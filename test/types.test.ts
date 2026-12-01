@@ -197,6 +197,15 @@ describe('options', () => {
     // @ts-expect-error v3 is not registered
     expectTypeOf(() => versioning({ versions: { v1, v2 }, defaultVersion: 'v3' })).toBeFunction()
   })
+
+  test('only accepts registered versions as deprecations', () => {
+    const { v1, v2 } = createVersionApps()
+    const versions = { v1, v2 }
+    const deprecation = { deprecatedAt: true as const }
+    expectTypeOf(() => versioning({ versions, defaultVersion: 'v2', deprecations: { v1: deprecation } })).toBeFunction()
+    // @ts-expect-error v3 is not registered
+    expectTypeOf(() => versioning({ versions, defaultVersion: 'v2', deprecations: { v3: deprecation } })).toBeFunction()
+  })
 })
 
 describe('aliases', () => {

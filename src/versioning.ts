@@ -2,7 +2,7 @@ import type { BlankEnv } from 'hono/types'
 import type { HonoOptions } from 'hono/hono-base'
 import { Hono, type Env } from 'hono'
 
-import { deepMerge, resolveAliases, resolveExposeVersion } from '~/utils'
+import { deepMerge, resolveAliases, resolveDeprecations, resolveExposeVersion } from '~/utils'
 import type { BuilderVersioningOptions, InferableVersioningStrategy, VersionSchema, VersioningStrategy } from '~/types'
 import { applySelectorStrategy, applyUriStrategy, type StrategySetup } from '~/strategies'
 import { defaultVersioningOptions } from '~/defaults'
@@ -11,7 +11,8 @@ import { defaultVersioningOptions } from '~/defaults'
  * Creates a Hono application that routes requests to registered version-specific applications using the configured versioning strategy.
  *
  * The default version must be present in the provided versions map. If it is not registered, an error is thrown.
- * The same applies to aliases pointing to unregistered versions and to aliases named like a version.
+ * The same applies to aliases pointing to unregistered versions, to aliases named like a version, and to
+ * deprecations of unregistered versions or with `sunsetAt` before `deprecatedAt`.
  *
  * @param options Versioning configuration containing the registered version applications, the default version, and an optional strategy.
  * @param honoOptions Optional Hono application options used when creating the versioning application.
@@ -49,11 +50,12 @@ export function versioning<
     defaultVersionApp: _options.versions[_options.defaultVersion],
     redirectDefault: _options.strategy.redirectDefault ?? true,
     exposeVersion: resolveExposeVersion(_options.exposeVersion, _options.strategy),
+    deprecations: resolveDeprecations(_options.deprecations, _options.versions),
   }
 
   switch (_options.strategy.type) {
     case 'uri': {
-      applyUriStrategy(setup)
+      applyUriStrategy(setup, _options.strategy)
       break
     }
 

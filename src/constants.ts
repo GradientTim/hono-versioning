@@ -13,6 +13,7 @@ export const HttpStatus = {
   FOUND: 302,
   BAD_REQUEST: 400,
   NOT_FOUND: 404,
+  GONE: 410,
   IM_A_TEAPOT: 418,
 } as const satisfies Record<string, ContentfulStatusCode>
 

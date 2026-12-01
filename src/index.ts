@@ -24,5 +24,6 @@
  * @module
  */
 export * from './versioning'
+export * from './deprecation'
 export * from './defaults'
 export * from './types'

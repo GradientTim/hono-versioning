@@ -38,14 +38,15 @@ export interface BaseVersioningStrategy {
 }
 
 /**
- * Describes why a requested version could not be resolved.
+ * Describes why a requested version could not be served.
  *
- * This value indicates either that no version was provided when default
- * redirection is disabled, or that a provided version value was not recognized.
+ * No version was provided while default redirection is disabled, the provided version is not registered,
+ * or the version is past its sunset date and configured with `afterSunset: 'gone'`.
  */
 export type VersionErrorReason =
   | { reason: 'missing' } // No version sent and redirectDefault: false
   | { reason: 'unknown'; raw: string } // Version sent, but not registered
+  | { reason: 'sunset'; version: string; sunsetAt: Date } // Version is past its sunset with afterSunset: 'gone'
 
 /**
  * Describes a version negotiation error, including the underlying reason and
@@ -73,6 +74,24 @@ export type VersionErrorInfo = VersionErrorReason & {
 export type VersionErrorHandler = (context: Context, info: VersionErrorInfo) => Response | Promise<Response>
 
 /**
+ * Describes a request to a sunset version with the uri strategy. Missing or unknown versions are plain 404s there.
+ */
+export type UriVersionErrorInfo = Extract<VersionErrorReason, { reason: 'sunset' }> & {
+  strategy: 'uri'
+  name: 'path'
+  available: string[] // Registered version keys, e.g. ['v1', 'v2']
+}
+
+/**
+ * Handles requests to a sunset version with the uri strategy.
+ *
+ * @param context The active request context.
+ * @param info Details about the sunset version.
+ * @returns A response to send, or a promise that resolves to one.
+ */
+export type UriVersionErrorHandler = (context: Context, info: UriVersionErrorInfo) => Response | Promise<Response>
+
+/**
  * Defines a versioning strategy for selector-based version resolution.
  *
  * Extends the base versioning strategy contract with support for handling
@@ -81,7 +100,10 @@ export type VersionErrorHandler = (context: Context, info: VersionErrorInfo) => 
  * resources and how failures are handled during version selection.
  */
 export interface BaseSelectorVersioningStrategy extends BaseVersioningStrategy {
-  /** Called when the version is missing or unknown. Defaults to `defaultVersionErrorHandler`, which throws a 400. */
+  /**
+   * Called when the version is missing, unknown or sunset. Defaults to `defaultVersionErrorHandler`, which throws a
+   * 400 (410 for sunset versions).
+   */
   onError?: VersionErrorHandler
 }
 
@@ -96,6 +118,12 @@ export interface UriVersioningStrategy extends BaseVersioningStrategy {
    * Identifies the strategy as a URI type.
    */
   type: 'uri'
+
+  /**
+   * Called when a version past its sunset date with `afterSunset: 'gone'` is requested. Unknown versions are plain
+   * 404s with this strategy. Defaults to `defaultVersionErrorHandler`, which throws a 410.
+   */
+  onError?: UriVersionErrorHandler
 }
 
 /**

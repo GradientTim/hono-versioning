@@ -5,6 +5,8 @@ import type { Context } from 'hono'
  *
  * Hono's `context.executionCtx` getter throws when no context was passed to `fetch`, so this
  * mirrors what Hono's own `app.mount()` does.
+ *
+ * @param context The context of the request.
  */
 export function optionalExecutionContext(context: Context) {
   try {

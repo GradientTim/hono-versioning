@@ -1,6 +1,6 @@
 import type { Hono } from 'hono'
 
-import type { ResolvedAlias, ResolvedExposeVersion } from '~/utils'
+import type { ResolvedAlias, ResolvedDeprecation, ResolvedExposeVersion } from '~/utils'
 
 export interface ResolvedVersion {
   /** Registered version key, used as is, e.g. `'v2'` or `'2024-01-01'`. */
@@ -23,4 +23,6 @@ export interface StrategySetup {
   defaultVersionApp: Hono<any, any, any>
   redirectDefault: boolean
   exposeVersion: ResolvedExposeVersion
+  /** Deprecated version keys with their deprecation. Aliases share the deprecation of their version. */
+  deprecations: Map<string, ResolvedDeprecation>
 }

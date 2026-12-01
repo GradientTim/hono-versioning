@@ -1,4 +1,5 @@
 // Per-request overhead of each versioning strategy compared to a plain Hono app.
+// Covers the uri, header, query, media type and subdomain strategies.
 //
 // $ bun run bench
 //
@@ -32,6 +33,16 @@ const manualUri = new Hono().route('/v1', v1).route('/v2', v2)
 const uri = versioning({ versions: { v1, v2 }, defaultVersion: 'v2', strategy: { type: 'uri' } })
 const header = versioning({ versions: { v1, v2 }, defaultVersion: 'v2', strategy: { type: 'header' } })
 const query = versioning({ versions: { v1, v2 }, defaultVersion: 'v2', strategy: { type: 'query' } })
+const mediaType = versioning({
+  versions: { v1, v2 },
+  defaultVersion: 'v2',
+  strategy: { type: 'mediaType', vendor: 'example' },
+})
+const subdomain = versioning({
+  versions: { v1, v2 },
+  defaultVersion: 'v2',
+  strategy: { type: 'subdomain', baseDomain: 'api.example.com' },
+})
 
 const base = 'http://localhost'
 
@@ -51,6 +62,22 @@ const cases: {
   },
   { name: 'header default', app: header, request: () => new Request(`${base}/users/42`) },
   { name: 'query strategy', app: query, request: () => new Request(`${base}/users/42?version=v1`) },
+  {
+    name: 'mediaType strategy',
+    app: mediaType,
+    request: () => new Request(`${base}/users/42`, { headers: { Accept: 'application/vnd.example.v1+json' } }),
+  },
+  {
+    // A typical browser-like list: the version has to be picked by `q` weight from several entries.
+    name: 'mediaType weighted',
+    app: mediaType,
+    request: () =>
+      new Request(`${base}/users/42`, {
+        headers: { Accept: 'text/html, application/json;q=0.8, application/vnd.example.v1+json;q=0.9' },
+      }),
+  },
+  { name: 'subdomain strategy', app: subdomain, request: () => new Request('http://v1.api.example.com/users/42') },
+  { name: 'subdomain default', app: subdomain, request: () => new Request('http://api.example.com/users/42') },
 ]
 
 // Make sure every case actually hits a handler, so we never benchmark a 404.

@@ -18,6 +18,8 @@ const unsafeKeys = new Set(['__proto__', 'constructor', 'prototype'])
 
 /**
  * Whether `value` is a plain object literal (`{}` or `Object.create(null)`), not a class instance, array or function.
+ *
+ * @param value The value to check.
  */
 export function isPlainObject(value: unknown): value is PlainObject {
   if (typeof value !== 'object' || value === null) {
@@ -47,6 +49,9 @@ function mergeValue(current: unknown, value: unknown): unknown {
  * - Only plain objects are merged. Class instances (e.g. `Hono` apps), arrays and functions replace the target value.
  * - `undefined` values are skipped, so they keep the target value.
  * - `__proto__`, `constructor` and `prototype` keys are ignored.
+ *
+ * @param target The object to start from.
+ * @param sources The objects merged into the copy, left to right.
  */
 export function deepMerge<TTarget extends object, TSources extends object[]>(
   target: TTarget,

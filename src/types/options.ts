@@ -1,6 +1,7 @@
 import type { Hono } from 'hono'
 
 import type { VersioningStrategy } from './strategy'
+import type { DeprecationOptions } from './deprecation'
 
 /**
  * Configuration shape used by a builder to enable version-aware routing for a set of
@@ -71,6 +72,16 @@ export interface VersioningOptions<TVersions extends Record<string, Hono>> {
    * @default { exposeAtDefaultVersion: true, exposeAtValidVersion: false }
    */
   exposeVersion: boolean | ExposeVersionOptions
+
+  /**
+   * Marks registered versions as deprecated, e.g. `{ v1: { deprecatedAt: new Date('2026-09-01'), sunsetAt: ... } }`.
+   *
+   * Responses of a deprecated version carry the `Deprecation`, `Sunset` and `Link` headers. Aliases pointing to a
+   * deprecated version are deprecated too. Headers a route already set (e.g. through `deprecated()`) are kept.
+   *
+   * @default {}
+   */
+  deprecations: Partial<Record<keyof TVersions & string, DeprecationOptions>>
 }
 
 /**

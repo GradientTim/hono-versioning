@@ -1,4 +1,4 @@
-// Custom error responses for missing or unknown versions (header and query strategies).
+// Custom error responses for missing, unknown or sunset versions (header and query strategies).
 //
 // $ bun --watch ./examples/error-handling.ts
 // $ curl localhost:3000/ping -H 'Accept-Version: v1'   -> pong
@@ -7,7 +7,8 @@
 
 import { Hono } from 'hono'
 
-import { HttpStatus } from '../src/constants'
+import { HttpStatus } from '~/constants.ts'
+
 import { versioning } from '../src'
 
 const v1 = new Hono().get('/ping', (context) => context.text('pong'))
@@ -26,6 +27,10 @@ const app = versioning({
           { error: 'missing_version', header: info.name, available: info.available },
           HttpStatus.BAD_REQUEST
         )
+      }
+
+      if (info.reason === 'sunset') {
+        return context.json({ error: 'sunset_version', version: info.version }, HttpStatus.GONE)
       }
 
       return context.json(

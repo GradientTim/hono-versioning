@@ -34,7 +34,10 @@ const app = versioning({
         const hosts = info.available.map((version) => `${version}.${baseDomain}`).join(', ')
         return context.json({ error: 'missing_version', hint: `use one of ${hosts}` }, HttpStatus.BAD_REQUEST)
       }
-      return context.json({ error: 'unknown_version', requested: info.raw }, HttpStatus.BAD_REQUEST)
+      if (info.reason === 'unknown') {
+        return context.json({ error: 'unknown_version', requested: info.raw }, HttpStatus.BAD_REQUEST)
+      }
+      return context.json({ error: 'sunset_version', version: info.version }, HttpStatus.GONE)
     },
   },
 })

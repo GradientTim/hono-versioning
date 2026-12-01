@@ -1,7 +1,7 @@
 import { HTTPException } from 'hono/http-exception'
-import type { Hono } from 'hono'
+import type { Context, Hono } from 'hono'
 
-import type { VersionErrorHandler, VersioningOptions } from './types'
+import type { UriVersionErrorInfo, VersionErrorInfo, VersioningOptions } from './types'
 import { HttpStatus } from './constants'
 
 /**
@@ -43,19 +43,26 @@ export const defaultVersioningOptions: VersioningOptions<Record<string, Hono>> =
     exposeAtDefaultVersion: defaultExposeAtDefaultVersion,
     exposeAtValidVersion: defaultExposeAtValidVersion,
   },
+  deprecations: {},
 }
 
 /**
  * Default handler invoked when API version resolution fails.
  *
  * Throws a bad request HTTP exception with a message describing whether the
- * requested API version is missing or unknown.
+ * requested API version is missing or unknown, or a gone HTTP exception for a sunset version.
  *
  * @param _context - Request context provided to the version error handler.
  * @param info - Information describing the version resolution error.
- * @throws {HTTPException} Always throws a bad request exception.
+ * @throws {HTTPException} Always throws a bad request or gone exception.
  */
-export const defaultVersionErrorHandler: VersionErrorHandler = (_context, info) => {
+export const defaultVersionErrorHandler = (_context: Context, info: VersionErrorInfo | UriVersionErrorInfo): never => {
+  if (info.reason === 'sunset') {
+    throw new HTTPException(HttpStatus.GONE, {
+      message: `API version '${info.version}' was sunset on ${info.sunsetAt.toUTCString()}`,
+    })
+  }
+
   let message = `Missing API version (${info.name})`
   if (info.reason === 'unknown') {
     message = `Unknown API version '${info.raw}'`

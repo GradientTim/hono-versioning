@@ -53,16 +53,26 @@ export function readStrategyVersion(context: Context, strategy: SelectorVersioni
 }
 
 /**
- * Copies the routes of `source` into a new app through wrapped handlers. `onResponse` can replace responses the
- * wrapped handlers return.
+ * Runs `run` (the request handling) and returns its response, or returns a response of its own instead.
  */
-export function createHonoAlias(source: Hono, onResponse?: (response: Response) => Response): Hono {
+export type RequestWrapper = (context: Context, run: () => Promise<Response>) => Promise<Response>
+
+/**
+ * Copies the routes of `source` into a new app through wrapped handlers. `wrapper` runs once per request around
+ * the matched handlers, so it can replace their response or answer on its own.
+ *
+ * @param source The app whose routes are copied.
+ * @param wrapper Runs once per request around the matched handlers.
+ */
+export function createHonoAlias(source: Hono, wrapper?: RequestWrapper): Hono {
   // `route()` wraps each handler with the source's `onError`, so the alias keeps it.
   const mounted = new Hono().route('/', source)
   const alias = new Hono()
+  // Contexts the wrapper already runs for. The first matched handler encloses the rest through `next`.
+  const wrapped = new WeakSet<Context>()
 
   for (const { method, path, handler } of mounted.routes) {
-    alias.on(method, path, wrapAliasHandler(handler as MiddlewareHandler, onResponse))
+    alias.on(method, path, wrapAliasHandler(handler as MiddlewareHandler, wrapped, wrapper))
   }
 
   return alias
@@ -70,18 +80,25 @@ export function createHonoAlias(source: Hono, onResponse?: (response: Response) 
 
 function wrapAliasHandler(
   handler: MiddlewareHandler,
-  onResponse?: (response: Response) => Response
+  wrapped: WeakSet<Context>,
+  wrapper?: RequestWrapper
 ): MiddlewareHandler {
-  if (!onResponse) {
+  if (!wrapper) {
     return (context, next) => handler(context, next)
   }
 
-  return async (context, next) => {
-    const result = await handler(context, next)
-    if (result instanceof Response) {
-      return onResponse(result)
+  return (context, next) => {
+    if (wrapped.has(context)) {
+      return handler(context, next)
     }
-    return result
+    wrapped.add(context)
+    return wrapper(context, async () => {
+      const result = await handler(context, next)
+      if (result instanceof Response) {
+        return result
+      }
+      return context.res
+    })
   }
 }
 
@@ -104,6 +121,9 @@ export function setVaryHttpHeader(headers: Headers, headerName: string) {
  * Runs `mutate` on the response, or on a copy when its headers are immutable.
  *
  * Responses with a status outside 200..599 cannot be copied and are returned unchanged.
+ *
+ * @param originResponse The response to update.
+ * @param mutate Changes the headers.
  */
 export function mutateResponseHeaders(originResponse: Response, mutate: (headers: Headers) => void): Response {
   try {
@@ -138,6 +158,9 @@ type AcceptEntry = Parameters<NonNullable<Parameters<typeof accepts>[1]['match']
 /**
  * Returns the version of the highest weighted `Accept` entry that carries one, or `''` when none does.
  * Entries with equal `q` keep their header order (`Array.prototype.sort` is stable).
+ *
+ * @param entries The parsed `Accept` entries.
+ * @param strategy The media type strategy with the vendor or parameter to look for.
  */
 function matchMediaTypeVersion(entries: AcceptEntry[], strategy: MediaTypeVersioningStrategy): string {
   const sorted = entries.filter((entry) => entry.q > 0).sort((left, right) => right.q - left.q)
@@ -205,6 +228,8 @@ export function extractVersionFromDomain(value: string, strategy: SubDomainVersi
 /**
  * Normalizes a host value: takes the first entry of a comma-separated list (e.g. `X-Forwarded-Host`),
  * strips the port (including IPv6 `[::1]:8080` form), lowercases it and drops a trailing FQDN dot.
+ *
+ * @param value The raw `Host` or `X-Forwarded-Host` value.
  */
 function normalizeHost(value: string): string {
   let host = (value.split(',')[0] ?? '').trim().toLowerCase()

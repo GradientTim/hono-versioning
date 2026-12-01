@@ -14,6 +14,8 @@ export interface ResolvedAlias {
 /**
  * Validates the `aliases` option against the registered versions and resolves each alias to its version app.
  *
+ * @param aliases The `aliases` option, mapping alias names to version keys.
+ * @param versions The registered version apps, keyed by version.
  * @throws {Error} When an alias has the same name as a version or points to a version that is not registered.
  */
 export function resolveAliases(
