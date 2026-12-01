@@ -1,6 +1,7 @@
+import { accepts } from 'hono/accepts'
 import { type Context, Hono, type MiddlewareHandler } from 'hono'
 
-import type { SelectorVersioningStrategy } from '~/types'
+import type { MediaTypeVersioningStrategy, SelectorVersioningStrategy, SubDomainVersioningStrategy } from '~/types'
 import { defaultVersioningHeaderName, defaultVersioningQueryName } from '~/defaults'
 import { MAX_INITIALIZER_HTTP_STATUS_CODE, MIN_INITIALIZER_HTTP_STATUS_CODE } from '~/constants.ts'
 
@@ -8,14 +9,47 @@ export function strategySelectorName(strategy: SelectorVersioningStrategy): stri
   if (strategy.type === 'header') {
     return strategy.headerName ?? defaultVersioningHeaderName
   }
-  return strategy.queryName ?? defaultVersioningQueryName
+  if (strategy.type === 'query') {
+    return strategy.queryName ?? defaultVersioningQueryName
+  }
+  if (strategy.type === 'mediaType') {
+    return 'Accept'
+  }
+  if (strategy.type === 'subdomain') {
+    if (strategy.trustForwardedHost) {
+      return 'X-Forwarded-Host'
+    }
+    return 'Host'
+  }
+  throw new Error(`Unhandled strategy '${(strategy as SelectorVersioningStrategy).type}' in strategySelectorName.`)
 }
 
 export function readStrategyVersion(context: Context, strategy: SelectorVersioningStrategy, name: string) {
   if (strategy.type === 'header') {
     return context.req.header(name)
   }
-  return context.req.query(name)
+  if (strategy.type === 'query') {
+    return context.req.query(name)
+  }
+  if (strategy.type === 'mediaType') {
+    // `accepts` parses the header (multiple types, params, `q` weights); `match` picks the version.
+    const version = accepts(context, {
+      header: 'Accept',
+      default: '',
+      supports: [],
+      match: (entries) => matchMediaTypeVersion(entries, strategy),
+    })
+    return version || undefined
+  }
+  if (strategy.type === 'subdomain') {
+    const hostHeader = context.req.header(name)
+    if (hostHeader !== undefined) {
+      return extractVersionFromDomain(hostHeader, strategy)
+    }
+    const url = new URL(context.req.url)
+    return extractVersionFromDomain(url.hostname, strategy)
+  }
+  throw new Error(`Unhandled strategy '${(strategy as SelectorVersioningStrategy).type}' in readStrategyVersion.`)
 }
 
 export function createHonoAlias(source: Hono): Hono {
@@ -46,6 +80,14 @@ export function setVaryHttpHeader(response: Response, headerName: string) {
 }
 
 export function handleVaryHttpHeader(originResponse: Response, name: string): Response {
+  try {
+    setVaryHttpHeader(originResponse, name)
+    return originResponse
+  } catch {
+    // Headers are immutable per spec, e.g. `Response.redirect()` or `fetch()` results (Bun does not enforce that).
+    // Fall through and set the header on a copy instead.
+  }
+
   const { status, body } = originResponse
 
   // Creating a new response with a status code that is not in range of 200..599 would throw an error.
@@ -58,4 +100,94 @@ export function handleVaryHttpHeader(originResponse: Response, name: string): Re
   setVaryHttpHeader(response, name)
 
   return response
+}
+
+/** A parsed `Accept` entry. `hono/accepts` does not export the type, so derive it from `match`. */
+type AcceptEntry = Parameters<NonNullable<Parameters<typeof accepts>[1]['match']>>[0][number]
+
+/**
+ * Returns the version of the highest weighted `Accept` entry that carries one, or `''` when none does.
+ * Entries with equal `q` keep their header order (`Array.prototype.sort` is stable).
+ */
+function matchMediaTypeVersion(entries: AcceptEntry[], strategy: MediaTypeVersioningStrategy): string {
+  const sorted = entries.filter((entry) => entry.q > 0).sort((left, right) => right.q - left.q)
+  for (const entry of sorted) {
+    const version = extractMediaTypeVersion(entry, strategy)
+    if (version !== undefined) {
+      return version
+    }
+  }
+  return ''
+}
+
+export function extractMediaTypeVersion(entry: AcceptEntry, strategy: MediaTypeVersioningStrategy): string | undefined {
+  if (strategy.parameter !== undefined) {
+    // Example: `application/json; version=v2`. The media type itself is not checked.
+    const key = strategy.parameter.toLowerCase()
+    const match = Object.entries(entry.params).find(([name]) => name.toLowerCase() === key)
+    return match?.[1] || undefined
+  }
+
+  // Example: `application/vnd.example.v2+json` -> `v2`. The `+json` suffix is not checked.
+  if (strategy.vendor === undefined) {
+    return undefined
+  }
+  const type = entry.type.toLowerCase()
+  const prefix = `application/vnd.${strategy.vendor.toLowerCase()}.`
+  if (!type.startsWith(prefix)) {
+    return undefined
+  }
+  return type.slice(prefix.length).split('+')[0] || undefined
+}
+
+const IPV4_PATTERN = /^\d{1,3}(?:\.\d{1,3}){3}$/
+
+export function extractVersionFromDomain(value: string, strategy: SubDomainVersioningStrategy): string | undefined {
+  const host = normalizeHost(value)
+  if (host.length === 0) {
+    return undefined
+  }
+
+  if (IPV4_PATTERN.test(host)) {
+    return undefined
+  }
+
+  if (strategy.baseDomain) {
+    const baseDomain = normalizeHost(strategy.baseDomain)
+    const suffix = `.${baseDomain}`
+    if (baseDomain.length === 0 || !host.endsWith(suffix)) {
+      // Host is outside the base domain, or is the base domain itself (no subdomain).
+      return undefined
+    }
+    // The version is the label directly in front of the base domain, e.g. `foo.v1.example.com` -> `v1`.
+    const labels = host.slice(0, host.length - suffix.length).split('.')
+    return labels.pop() || undefined
+  }
+
+  // Without a base domain, assume a registrable `name.tld` and require at least one more label in front.
+  const labels = host.split('.')
+  if (labels.length < 3) {
+    return undefined
+  }
+  return labels[0] || undefined
+}
+
+/**
+ * Normalizes a host value: takes the first entry of a comma-separated list (e.g. `X-Forwarded-Host`),
+ * strips the port (including IPv6 `[::1]:8080` form), lowercases it and drops a trailing FQDN dot.
+ */
+function normalizeHost(value: string): string {
+  let host = (value.split(',')[0] ?? '').trim().toLowerCase()
+
+  if (host.startsWith('[')) {
+    // IPv6 literal, never a versioned subdomain.
+    return ''
+  }
+
+  host = host.split(':')[0] ?? ''
+
+  if (host.endsWith('.')) {
+    return host.slice(0, host.length - 1)
+  }
+  return host
 }

@@ -1,6 +1,7 @@
 import { describe, expect, mock, test } from 'bun:test'
 
 import { inspectRoutes } from 'hono/dev'
+import { hc } from 'hono/client'
 import { Hono } from 'hono'
 
 import { versioning, type SelectorVersioningStrategy, type VersionErrorInfo } from '~/index'
@@ -19,7 +20,8 @@ interface SendOptions {
 }
 
 interface SelectorCase {
-  type: SelectorVersioningStrategy['type']
+  /** Strategies that work with only `{ type }`; `mediaType` needs a vendor or parameter and is tested below. */
+  type: 'header' | 'query'
   defaultName: string
   /** Sends a request with the version in the header or query parameter. */
   send: (app: App, path: string, options?: SendOptions) => Promise<Response>
@@ -31,7 +33,7 @@ const cases: SelectorCase[] = [
   {
     type: 'header',
     defaultName: 'X-API-Version',
-    send: async (app, path, { version, name = 'X-API-Version', init = {} } = {}) => {
+    send: async (app, path, { version, name = 'X-API-Version', init = {} }: SendOptions = {}) => {
       const headers = new Headers(init.headers)
       if (version !== undefined) {
         headers.set(name, version)
@@ -43,7 +45,7 @@ const cases: SelectorCase[] = [
   {
     type: 'query',
     defaultName: 'version',
-    send: async (app, path, { version, name = 'version', init = {} } = {}) => {
+    send: async (app, path, { version, name = 'version', init = {} }: SendOptions = {}) => {
       if (version === undefined) {
         return app.request(path, init)
       }
@@ -291,5 +293,274 @@ describe('query strategy Vary', () => {
 
     expect((await app.request('/users?version=v1')).headers.get('Vary')).toBeNull()
     expect((await app.request('/users?version=v9')).headers.get('Vary')).toBeNull()
+  })
+})
+
+describe('mediaType strategy', () => {
+  const vendor: SelectorVersioningStrategy = { type: 'mediaType', vendor: 'example' }
+  const parameter: SelectorVersioningStrategy = { type: 'mediaType', parameter: 'version' }
+
+  const send = (app: App, path: string, accept?: string) => {
+    if (accept === undefined) {
+      return app.request(path)
+    }
+    return app.request(path, { headers: { Accept: accept } })
+  }
+
+  test('selects the version from a vendor media type', async () => {
+    const app = build(vendor)
+
+    expect(await json(await send(app, '/users', 'application/vnd.example.v1+json'))).toEqual({ version: 1 })
+    expect(await json(await send(app, '/users', 'application/vnd.example.v2+json'))).toEqual({ version: 2 })
+  })
+
+  test('selects the version from a media type parameter', async () => {
+    const app = build(parameter)
+
+    expect(await json(await send(app, '/users', 'application/json; version=v1'))).toEqual({ version: 1 })
+    expect(await json(await send(app, '/users', 'application/json; version=v2'))).toEqual({ version: 2 })
+  })
+
+  test('picks the highest weighted media type', async () => {
+    const app = build(vendor)
+
+    const accept = 'application/vnd.example.v2+json;q=0.5, application/vnd.example.v1+json'
+    expect(await json(await send(app, '/users', accept))).toEqual({ version: 1 })
+  })
+
+  test('skips media types without a version', async () => {
+    const app = build(vendor, 'v2')
+
+    const accept = 'application/json, application/vnd.example.v1+json;q=0.9'
+    expect(await json(await send(app, '/users', accept))).toEqual({ version: 1 })
+  })
+
+  test('uses the default version when the Accept header carries none', async () => {
+    const app = build(vendor, 'v1')
+
+    expect(await json(await send(app, '/users'))).toEqual({ version: 1 })
+    expect(await json(await send(app, '/users', 'application/json'))).toEqual({ version: 1 })
+    expect(await json(await send(app, '/users', '*/*'))).toEqual({ version: 1 })
+  })
+
+  test('ignores the other format', async () => {
+    expect(await json(await send(build(vendor), '/users', 'application/json; version=v1'))).toEqual({ version: 2 })
+    expect(await json(await send(build(parameter), '/users', 'application/vnd.example.v1+json'))).toEqual({
+      version: 2,
+    })
+  })
+
+  test('supports other methods and status codes', async () => {
+    const app = build(vendor)
+
+    const response = await app.request('/users', {
+      method: 'POST',
+      headers: { Accept: 'application/vnd.example.v1+json' },
+    })
+    expect(response.status).toBe(HttpStatus.CREATED)
+    expect(await json(response)).toEqual({ version: 1, created: true })
+  })
+
+  test('responds 400 for a missing version when redirectDefault is false', async () => {
+    const app = build({ ...vendor, redirectDefault: false })
+
+    const response = await send(app, '/users', 'application/json')
+    expect(response.status).toBe(HttpStatus.BAD_REQUEST)
+    expect(await response.text()).toBe('Missing API version (Accept)')
+  })
+
+  test('responds 400 for an unknown version', async () => {
+    const app = build(vendor)
+
+    const response = await send(app, '/users', 'application/vnd.example.v9+json')
+    expect(response.status).toBe(HttpStatus.BAD_REQUEST)
+    expect(await response.text()).toBe(`Unknown API version 'v9'`)
+  })
+
+  test('works with the typed client', async () => {
+    const { v1, v2 } = createVersionApps()
+    const app = versioning({
+      versions: { v1, v2 },
+      defaultVersion: 'v2',
+      strategy: { type: 'mediaType', vendor: 'example' },
+    })
+    const client = hc<typeof app>('http://localhost', { fetch: app.request })
+
+    const response = await client.users.$get({
+      header: { Accept: 'application/json, application/vnd.example.v1+json' },
+    })
+    expect(await response.json()).toEqual({ version: 1 })
+  })
+
+  test('calls onError with details', async () => {
+    const onError = mock((context, _info: VersionErrorInfo) => context.text('custom', HttpStatus.IM_A_TEAPOT))
+    const app = build({ ...parameter, onError })
+
+    const response = await send(app, '/users', 'application/json; version=v9')
+    expect(response.status).toBe(HttpStatus.IM_A_TEAPOT)
+    expect(onError.mock.calls[0]?.[1]).toEqual({
+      reason: 'unknown',
+      raw: 'v9',
+      strategy: 'mediaType',
+      name: 'Accept',
+      available: ['v1', 'v2'],
+    })
+  })
+})
+
+describe('mediaType strategy Vary', () => {
+  const strategy: SelectorVersioningStrategy = { type: 'mediaType', vendor: 'example' }
+
+  test('is set on version responses', async () => {
+    const app = build(strategy)
+
+    const response = await app.request('/users', { headers: { Accept: 'application/vnd.example.v1+json' } })
+    expect(response.headers.get('Vary')).toBe('Accept')
+    // The default version is picked because of the missing version, so it varies too.
+    expect((await app.request('/users')).headers.get('Vary')).toBe('Accept')
+  })
+
+  test('keeps the Vary values of the version app', async () => {
+    const v1 = new Hono().get('/users', (context) => {
+      context.header('Vary', 'Accept-Encoding')
+      return context.text('v1')
+    })
+    const app = versioning({ versions: { v1 }, defaultVersion: 'v1', strategy })
+
+    expect((await app.request('/users')).headers.get('Vary')).toBe('Accept-Encoding, Accept')
+  })
+
+  test('is set when the default error handler throws', async () => {
+    const app = build(strategy)
+
+    const response = await app.request('/users', { headers: { Accept: 'application/vnd.example.v9+json' } })
+    expect(response.status).toBe(HttpStatus.BAD_REQUEST)
+    expect(response.headers.get('Vary')).toBe('Accept')
+  })
+})
+
+describe('subdomain strategy', () => {
+  const strategy: SelectorVersioningStrategy = { type: 'subdomain', baseDomain: 'api.example.com' }
+
+  test('selects the version from the host', async () => {
+    const app = build(strategy)
+
+    expect(await json(await app.request('http://v1.api.example.com/users'))).toEqual({ version: 1 })
+    expect(await json(await app.request('http://v2.api.example.com/users'))).toEqual({ version: 2 })
+  })
+
+  test('prefers the Host header over the URL', async () => {
+    const app = build(strategy)
+
+    const response = await app.request('http://localhost/users', { headers: { Host: 'v1.api.example.com' } })
+    expect(await json(response)).toEqual({ version: 1 })
+  })
+
+  test('uses the default version without a version subdomain', async () => {
+    const app = build(strategy, 'v1')
+
+    expect(await json(await app.request('http://api.example.com/users'))).toEqual({ version: 1 })
+    expect(await json(await app.request('http://other.org/users'))).toEqual({ version: 1 })
+  })
+
+  test('uses the leftmost label without a base domain', async () => {
+    const app = build({ type: 'subdomain' })
+
+    expect(await json(await app.request('http://v1.example.com/users'))).toEqual({ version: 1 })
+    expect(await json(await app.request('http://example.com/users'))).toEqual({ version: 2 })
+  })
+
+  test('supports other methods and status codes', async () => {
+    const app = build(strategy)
+
+    const response = await app.request('http://v1.api.example.com/users', { method: 'POST' })
+    expect(response.status).toBe(HttpStatus.CREATED)
+    expect(await json(response)).toEqual({ version: 1, created: true })
+  })
+
+  test('responds 400 for a missing version when redirectDefault is false', async () => {
+    const app = build({ ...strategy, redirectDefault: false })
+
+    const response = await app.request('http://api.example.com/users')
+    expect(response.status).toBe(HttpStatus.BAD_REQUEST)
+    expect(await response.text()).toBe('Missing API version (Host)')
+  })
+
+  test('responds 400 for an unknown version', async () => {
+    const app = build(strategy)
+
+    const response = await app.request('http://v9.api.example.com/users')
+    expect(response.status).toBe(HttpStatus.BAD_REQUEST)
+    expect(await response.text()).toBe(`Unknown API version 'v9'`)
+  })
+
+  test('calls onError with details', async () => {
+    const onError = mock((context, _info: VersionErrorInfo) => context.text('custom', HttpStatus.IM_A_TEAPOT))
+    const app = build({ ...strategy, onError })
+
+    const response = await app.request('http://v9.api.example.com/users')
+    expect(response.status).toBe(HttpStatus.IM_A_TEAPOT)
+    expect(onError.mock.calls[0]?.[1]).toEqual({
+      reason: 'unknown',
+      raw: 'v9',
+      strategy: 'subdomain',
+      name: 'Host',
+      available: ['v1', 'v2'],
+    })
+  })
+
+  test('does not set Vary because the host is part of the cache key', async () => {
+    const app = build(strategy)
+
+    expect((await app.request('http://v1.api.example.com/users')).headers.get('Vary')).toBeNull()
+  })
+})
+
+describe('subdomain strategy trustForwardedHost', () => {
+  const strategy: SelectorVersioningStrategy = {
+    type: 'subdomain',
+    baseDomain: 'api.example.com',
+    trustForwardedHost: true,
+  }
+
+  test('reads the version from X-Forwarded-Host', async () => {
+    const app = build(strategy)
+
+    const response = await app.request('http://internal:8080/users', {
+      headers: { 'X-Forwarded-Host': 'v1.api.example.com' },
+    })
+    expect(await json(response)).toEqual({ version: 1 })
+  })
+
+  test('uses the first entry of a forwarded host list', async () => {
+    const app = build(strategy)
+
+    const response = await app.request('http://internal:8080/users', {
+      headers: { 'X-Forwarded-Host': 'v1.api.example.com, v2.api.example.com' },
+    })
+    expect(await json(response)).toEqual({ version: 1 })
+  })
+
+  test('falls back to the URL host without X-Forwarded-Host', async () => {
+    const app = build(strategy)
+
+    expect(await json(await app.request('http://v1.api.example.com/users'))).toEqual({ version: 1 })
+  })
+
+  test('reports X-Forwarded-Host as the name', async () => {
+    const onError = mock((context, _info: VersionErrorInfo) => context.text('custom', HttpStatus.BAD_REQUEST))
+    const app = build({ ...strategy, onError })
+
+    await app.request('http://internal:8080/users', { headers: { 'X-Forwarded-Host': 'v9.api.example.com' } })
+    expect(onError.mock.calls[0]?.[1]).toMatchObject({ reason: 'unknown', raw: 'v9', name: 'X-Forwarded-Host' })
+  })
+
+  test('is ignored when not enabled', async () => {
+    const app = build({ type: 'subdomain', baseDomain: 'api.example.com' })
+
+    const response = await app.request('http://v2.api.example.com/users', {
+      headers: { 'X-Forwarded-Host': 'v1.api.example.com' },
+    })
+    expect(await json(response)).toEqual({ version: 2 })
   })
 })

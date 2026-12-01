@@ -14,13 +14,17 @@ import { defaultVersionErrorHandler } from '~/defaults'
 import type { StrategySetup } from './types'
 
 /**
- * Serves all versions on the same paths and picks one per request from a header or query parameter.
+ * Serves all versions on the same paths and picks one per request from a header, query parameter,
+ * `Accept` media type or subdomain.
  */
 export function applySelectorStrategy(setup: StrategySetup, strategy: SelectorVersioningStrategy) {
   const { app, versions, versionKeys, defaultVersionApp, redirectDefault } = setup
   const versionApps = new Map(versions.map((version) => [version.version, version.app]))
   const onError = strategy.onError ?? defaultVersionErrorHandler
   const name = strategySelectorName(strategy)
+  // Header and Accept values are not part of the cache key, so responses must vary on them.
+  // Query and subdomain versions are part of the URL, which caches already key on.
+  const varies = strategy.type === 'header' || strategy.type === 'mediaType'
 
   const dispatch = async (context: Context) => {
     const raw = readStrategyVersion(context, strategy, name)
@@ -34,7 +38,7 @@ export function applySelectorStrategy(setup: StrategySetup, strategy: SelectorVe
 
     if (!versionApp) {
       const reason = versionErrorReason(raw)
-      if (strategy.type === 'header') {
+      if (varies) {
         // Prepared on the context so it also reaches responses built from it when `onError` throws
         // (Hono's error handler uses `c.newResponse`, which merges these headers) or returns `c.json()` etc.
         context.header('Vary', name, { append: true })
@@ -45,14 +49,14 @@ export function applySelectorStrategy(setup: StrategySetup, strategy: SelectorVe
         name,
         available: versionKeys,
       })
-      if (strategy.type === 'header') {
+      if (varies) {
         errorResponse = handleVaryHttpHeader(errorResponse, name)
       }
       return errorResponse
     }
 
     let appResponse = await versionApp.fetch(context.req.raw, context.env, optionalExecutionContext(context))
-    if (strategy.type === 'header') {
+    if (varies) {
       appResponse = handleVaryHttpHeader(appResponse, name)
     }
 

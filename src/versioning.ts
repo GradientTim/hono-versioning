@@ -22,13 +22,14 @@ export function versioning<
   const TType extends VersioningStrategy['type'] = 'uri',
   const TName extends string = never,
   TEnvironment extends Env = BlankEnv,
+  const TVendor extends string = never,
 >(
   options: Omit<BuilderVersioningOptions<TVersions>, 'strategy'> & {
     defaultVersion: TDefault
-    strategy?: InferableVersioningStrategy<TType, TName>
+    strategy?: InferableVersioningStrategy<TType, TName, TVendor>
   },
   honoOptions: Partial<HonoOptions<TEnvironment>> = {}
-): Hono<TEnvironment, VersionSchema<TVersions, TDefault, TType, TName>, '/'> {
+): Hono<TEnvironment, VersionSchema<TVersions, TDefault, TType, TName, TVendor>, '/'> {
   const versioningApp = new Hono({ ...honoOptions })
   const _options = deepMerge(defaultVersioningOptions, options)
 
@@ -51,7 +52,9 @@ export function versioning<
     }
 
     case 'query':
-    case 'header': {
+    case 'header':
+    case 'mediaType':
+    case 'subdomain': {
       applySelectorStrategy(setup, _options.strategy)
       break
     }

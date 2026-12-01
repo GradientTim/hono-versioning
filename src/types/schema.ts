@@ -79,6 +79,94 @@ export type SelectorSchema<
 >
 
 /**
+ * The schemas of all versions on the same paths, without extra version input.
+ *
+ * Used when the version is not part of the request input the client builds per call, e.g. the subdomain
+ * strategy, where the version is picked once through the client's base URL (`hc('http://v1.api.example.com')`).
+ *
+ * @template TVersions Record of version keys mapped to Hono applications.
+ */
+export type SharedPathSchema<TVersions extends Record<string, Hono<any, any, any>>> = Extract<
+  {
+    [TKey in keyof TVersions & string]: SchemaOf<TVersions[TKey]>
+  }[keyof TVersions & string],
+  Schema
+>
+
+/**
+ * Ends the version in an `Accept` value, so `v1` does not match `v10`: the end of the value,
+ * a structured syntax suffix (`+json`), a parameter (`;q=0.9`) or the next media type (`, text/html`).
+ */
+type AcceptVersionBoundary = '' | `+${string}` | `;${string}` | `,${string}`
+
+/**
+ * An `Accept` value that contains the vendor media type of {@link TVersion}, e.g.
+ * `application/vnd.example.v1+json` or `application/json, application/vnd.example.v1+json;q=0.9`.
+ *
+ * Other media types may be listed around it, as HTTP allows. The type does not look at `q` weights,
+ * so the runtime may still pick another listed version with a higher weight.
+ *
+ * @template TVendor Vendor name, e.g. `example`.
+ * @template TVersion Version key, e.g. `v1`.
+ */
+export type VendorAccept<
+  TVendor extends string,
+  TVersion extends string,
+> = `${string}application/vnd.${TVendor}.${TVersion}${AcceptVersionBoundary}`
+
+/**
+ * An `Accept` value that contains a media type with the version parameter, e.g.
+ * `application/json; version=v1` or `text/html, application/json;version=v1`.
+ *
+ * @template TParameter Parameter name, e.g. `version`.
+ * @template TVersion Version key, e.g. `v1`.
+ */
+export type ParameterAccept<
+  TParameter extends string,
+  TVersion extends string,
+> = `${string};${' ' | ''}${TParameter}=${TVersion}${Exclude<AcceptVersionBoundary, `+${string}`>}`
+
+/**
+ * The schemas of all versions on the same paths, each requiring an `Accept` header that selects that version.
+ *
+ * @template TVersions Record of version keys mapped to Hono applications.
+ * @template TFormat Whether the version is read from a vendor media type or a media type parameter.
+ * @template TValue The vendor or parameter name.
+ */
+export type AcceptSchema<
+  TVersions extends Record<string, Hono<any, any, any>>,
+  TFormat extends 'vendor' | 'parameter',
+  TValue extends string,
+> = Extract<
+  {
+    [TKey in keyof TVersions & string]: WithVersionInput<
+      SchemaOf<TVersions[TKey]>,
+      { header: { Accept: TFormat extends 'vendor' ? VendorAccept<TValue, TKey> : ParameterAccept<TValue, TKey> } }
+    >
+  }[keyof TVersions & string],
+  Schema
+>
+
+/**
+ * The schema of the media type strategy: a typed `Accept` header for the configured vendor or parameter.
+ *
+ * Falls back to {@link SharedPathSchema} when neither could be inferred.
+ *
+ * @template TVersions Record of version keys mapped to Hono applications.
+ * @template TParameter Inferred `parameter` option, `never` when not set.
+ * @template TVendor Inferred `vendor` option, `never` when not set.
+ */
+export type MediaTypeSchema<
+  TVersions extends Record<string, Hono<any, any, any>>,
+  TParameter extends string,
+  TVendor extends string,
+> = [TVendor] extends [never]
+  ? [TParameter] extends [never]
+    ? SharedPathSchema<TVersions>
+    : AcceptSchema<TVersions, 'parameter', TParameter>
+  : AcceptSchema<TVersions, 'vendor', TVendor>
+
+/**
  * Resolves to the provided name type when it is available, otherwise to a fallback name.
  *
  * Uses a non-distributive conditional check so that `never` is treated as an absent name rather than distributing over a union.
@@ -94,7 +182,9 @@ export type NameOr<TName extends string, TFallback extends string> = [TName] ext
  * The selected schema depends on the configured version selection strategy:
  * - When `TType` is `"header"`, versions are selected from a request header.
  * - When `TType` is `"query"`, versions are selected from a query parameter.
- * - For any other strategy, the schema falls back to the default versioned schema.
+ * - When `TType` is `"mediaType"`, versions are selected from a typed `Accept` header.
+ * - When `TType` is `"subdomain"`, all versions share the same paths without extra input.
+ * - For the `"uri"` strategy, each version is mounted under its key, the default version at the root.
  *
  * If no explicit selector name is provided, the corresponding default name is used
  * for header or query based version selection.
@@ -102,18 +192,24 @@ export type NameOr<TName extends string, TFallback extends string> = [TName] ext
  * @template TVersions Mapping of version identifiers to Hono application instances.
  * @template TDefault Default version key used when no explicit version is selected.
  * @template TType Version selection strategy.
- * @template TName Optional selector name used for header or query based versioning.
+ * @template TName Optional header, query or media type parameter name used to select a version.
+ * @template TVendor Optional vendor name of the media type strategy.
  */
 export type VersionSchema<
   TVersions extends Record<string, Hono<any, any, any>>,
   TDefault extends keyof TVersions,
   TType extends string,
   TName extends string,
+  TVendor extends string = never,
 > = TType extends 'header'
   ? SelectorSchema<TVersions, 'header', NameOr<TName, typeof defaultVersioningHeaderName>>
   : TType extends 'query'
     ? SelectorSchema<TVersions, 'query', NameOr<TName, typeof defaultVersioningQueryName>>
-    : VersionedSchema<TVersions, TDefault>
+    : TType extends 'mediaType'
+      ? MediaTypeSchema<TVersions, TName, TVendor>
+      : TType extends 'subdomain'
+        ? SharedPathSchema<TVersions>
+        : VersionedSchema<TVersions, TDefault>
 
 /**
  * Represents the combined route schema for a set of versioned Hono applications.

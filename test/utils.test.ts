@@ -5,12 +5,15 @@ import { Hono } from 'hono'
 
 import {
   deepMerge,
+  extractMediaTypeVersion,
+  extractVersionFromDomain,
   handleVaryHttpHeader,
   registerRoutes,
   setVaryHttpHeader,
   strategySelectorName,
   versionErrorReason,
 } from '~/utils'
+import type { MediaTypeVersioningStrategy, SubDomainVersioningStrategy } from '~/types'
 import { HttpStatus } from '~/constants'
 
 describe('versionErrorReason', () => {
@@ -30,6 +33,11 @@ describe('strategySelectorName', () => {
 
   test('uses the default query name', () => {
     expect(strategySelectorName({ type: 'query' })).toBe('version')
+  })
+
+  test('uses the Accept header for media types', () => {
+    expect(strategySelectorName({ type: 'mediaType', vendor: 'example' })).toBe('Accept')
+    expect(strategySelectorName({ type: 'mediaType', parameter: 'version' })).toBe('Accept')
   })
 
   test('uses custom names', () => {
@@ -95,14 +103,40 @@ describe('handleVaryHttpHeader', () => {
     expect(await response.text()).toBe('body')
   })
 
-  test('returns responses the Response constructor cannot copy unchanged', () => {
+  test('sets the header in place when headers are mutable', () => {
+    const original = new Response('body')
+
+    expect(handleVaryHttpHeader(original, 'X-API-Version')).toBe(original)
+    expect(original.headers.get('Vary')).toBe('X-API-Version')
+  })
+
+  test('copies the response when headers are immutable', async () => {
+    const original = new Response('body', { status: HttpStatus.CREATED, headers: { 'X-Custom': 'yes' } })
+    Object.defineProperty(original, 'headers', { value: new ImmutableHeaders(original.headers) })
+
+    const response = handleVaryHttpHeader(original, 'X-API-Version')
+    expect(response).not.toBe(original)
+    expect(response.status).toBe(HttpStatus.CREATED)
+    expect(response.headers.get('X-Custom')).toBe('yes')
+    expect(response.headers.get('Vary')).toBe('X-API-Version')
+    expect(await response.text()).toBe('body')
+  })
+
+  test('returns immutable responses the Response constructor cannot copy unchanged', () => {
     // A WebSocket upgrade (101) cannot be constructed with `new Response`, so it is faked here.
-    const upgrade = { status: 101, body: null, headers: new Headers() } as unknown as Response
+    const upgrade = { status: 101, body: null, headers: new ImmutableHeaders() } as unknown as Response
 
     expect(handleVaryHttpHeader(upgrade, 'X-API-Version')).toBe(upgrade)
     expect(upgrade.headers.get('Vary')).toBeNull()
   })
 })
+
+/** Mimics the spec's "immutable" headers guard, which Bun does not enforce. */
+class ImmutableHeaders extends Headers {
+  override set = (): never => {
+    throw new TypeError('immutable')
+  }
+}
 
 describe('registerRoutes', () => {
   test('registers each unique method and path once, skipping middleware', () => {
@@ -180,5 +214,102 @@ describe('deepMerge', () => {
     deepMerge({}, JSON.parse('{"__proto__": {"polluted": true}, "constructor": {"prototype": {"polluted": true}}}'))
 
     expect(({} as Record<string, unknown>).polluted).toBeUndefined()
+  })
+})
+
+describe('extractVersionFromDomain', () => {
+  const withBase: SubDomainVersioningStrategy = { type: 'subdomain', baseDomain: 'api.example.com' }
+  const withoutBase: SubDomainVersioningStrategy = { type: 'subdomain' }
+
+  test.each([
+    ['v1.api.example.com', 'v1'],
+    ['V1.API.Example.com', 'v1'],
+    ['v1.api.example.com:3000', 'v1'],
+    ['v1.api.example.com.', 'v1'],
+    ['foo.v1.api.example.com', 'v1'],
+    ['v1.api.example.com, proxy.internal', 'v1'],
+  ])('resolves %p under the base domain to %p', (host, expected) => {
+    expect(extractVersionFromDomain(host, withBase)).toBe(expected)
+  })
+
+  test.each([
+    'api.example.com',
+    'api.example.com:3000',
+    'v1.other.org',
+    'v1.api.example.com.evil.org',
+    'v1.evilapi.example.com',
+    '',
+    '   ',
+  ])('returns undefined for %p with a base domain', (host) => {
+    expect(extractVersionFromDomain(host, withBase)).toBeUndefined()
+  })
+
+  test.each([
+    ['v1.example.com', 'v1'],
+    ['v1.example.com:8080', 'v1'],
+  ])('resolves %p without a base domain to %p', (host, expected) => {
+    expect(extractVersionFromDomain(host, withoutBase)).toBe(expected)
+  })
+
+  test.each(['example.com', 'localhost', 'localhost:3000', '127.0.0.1', '[::1]:3000'])(
+    'returns undefined for %p without a base domain',
+    (host) => {
+      expect(extractVersionFromDomain(host, withoutBase)).toBeUndefined()
+    }
+  )
+
+  test('normalizes the configured base domain', () => {
+    const strategy: SubDomainVersioningStrategy = { type: 'subdomain', baseDomain: 'Localhost:3000' }
+
+    expect(extractVersionFromDomain('v1.localhost:3000', strategy)).toBe('v1')
+  })
+})
+
+describe('extractMediaTypeVersion', () => {
+  const vendor: MediaTypeVersioningStrategy = { type: 'mediaType', vendor: 'example' }
+  const parameter: MediaTypeVersioningStrategy = { type: 'mediaType', parameter: 'version' }
+  // oxlint-disable-next-line id-length -- `q` is the field name of a parsed Accept entry.
+  const entry = (type: string, params: Record<string, string> = {}) => ({ type, params, q: 1 })
+
+  test.each([
+    ['application/vnd.example.v2+json', 'v2'],
+    ['application/vnd.example.v2+xml', 'v2'],
+    ['application/vnd.example.v2', 'v2'],
+    ['application/vnd.example.2024-01-01+json', '2024-01-01'],
+    ['Application/VND.Example.V2+JSON', 'v2'],
+  ])('resolves vendor type %p to %p', (type, expected) => {
+    expect(extractMediaTypeVersion(entry(type), vendor)).toBe(expected)
+  })
+
+  test.each([
+    'application/vnd.example+json',
+    'application/vnd.example.+json',
+    'application/vnd.examples.v2+json',
+    'application/vnd.other.v2+json',
+    'application/json',
+    '*/*',
+  ])('returns undefined for vendor type %p', (type) => {
+    expect(extractMediaTypeVersion(entry(type), vendor)).toBeUndefined()
+  })
+
+  test('matches the vendor case-insensitively', () => {
+    const strategy: MediaTypeVersioningStrategy = { type: 'mediaType', vendor: 'Example' }
+
+    expect(extractMediaTypeVersion(entry('application/vnd.example.v1+json'), strategy)).toBe('v1')
+  })
+
+  test('reads the parameter from any media type', () => {
+    expect(extractMediaTypeVersion(entry('application/json', { version: 'v2' }), parameter)).toBe('v2')
+    expect(extractMediaTypeVersion(entry('text/plain', { version: 'v3' }), parameter)).toBe('v3')
+  })
+
+  test('matches the parameter name case-insensitively', () => {
+    expect(extractMediaTypeVersion(entry('application/json', { Version: 'v2' }), parameter)).toBe('v2')
+  })
+
+  test('returns undefined without the parameter', () => {
+    expect(extractMediaTypeVersion(entry('application/json'), parameter)).toBeUndefined()
+    expect(extractMediaTypeVersion(entry('application/json', { charset: 'utf-8' }), parameter)).toBeUndefined()
+    expect(extractMediaTypeVersion(entry('application/vnd.example.v2+json'), parameter)).toBeUndefined()
   })
 })

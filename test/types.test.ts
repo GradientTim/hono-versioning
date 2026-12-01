@@ -2,7 +2,7 @@ import { describe, expectTypeOf, test } from 'bun:test'
 
 import { hc, type InferResponseType } from 'hono/client'
 
-import { versioning } from '~/index'
+import { versioning, type VersionErrorInfo } from '~/index'
 import { HttpStatus } from '~/constants'
 
 import { createVersionApps } from './helpers'
@@ -92,6 +92,102 @@ describe('query schema', () => {
     type Args = Parameters<typeof client.posts.$get>[0]
     expectTypeOf<{ query: { api: 'v2' } }>().toExtend<Args>()
     expectTypeOf<{ query: { version: 'v2' } }>().not.toExtend<Args>()
+  })
+})
+
+describe('mediaType schema', () => {
+  const { v1, v2 } = createVersionApps()
+
+  describe('vendor', () => {
+    const app = versioning({
+      versions: { v1, v2 },
+      defaultVersion: 'v2',
+      strategy: { type: 'mediaType', vendor: 'example' },
+    })
+    const client = hc<typeof app>('http://localhost')
+    type Args = Parameters<typeof client.posts.$get>[0]
+
+    test('serves all versions on the same paths', () => {
+      // @ts-expect-error versions are not mounted under their key
+      void client.v1
+      expectTypeOf<InferResponseType<typeof client.users.$post>>().toEqualTypeOf<{
+        version: number
+        created: true
+      }>()
+    })
+
+    test('requires an Accept header with the vendor media type of a registered version', () => {
+      expectTypeOf<{ header: { Accept: 'application/vnd.example.v2+json' } }>().toExtend<Args>()
+      expectTypeOf<{ header: { Accept: 'application/vnd.example.v2' } }>().toExtend<Args>()
+      expectTypeOf<{ header: { Accept: 'application/vnd.example.v3+json' } }>().not.toExtend<Args>()
+      expectTypeOf<{ header: { Accept: 'application/vnd.other.v2+json' } }>().not.toExtend<Args>()
+      expectTypeOf<{ header: { Accept: 'application/json' } }>().not.toExtend<Args>()
+      expectTypeOf<{ header: {} }>().not.toExtend<Args>()
+    })
+
+    test('allows other media types around the versioned one', () => {
+      expectTypeOf<{ header: { Accept: 'application/json, application/vnd.example.v2+json' } }>().toExtend<Args>()
+      expectTypeOf<{ header: { Accept: 'application/vnd.example.v2+json;q=0.9, */*;q=0.1' } }>().toExtend<Args>()
+    })
+
+    test('does not match a version that only starts with a registered one', () => {
+      const versions = { v1, v10: v2 }
+      const prefixed = versioning({
+        versions,
+        defaultVersion: 'v1',
+        strategy: { type: 'mediaType', vendor: 'example' },
+      })
+      const prefixedClient = hc<typeof prefixed>('http://localhost')
+      type PrefixedArgs = Parameters<typeof prefixedClient.users.$get>[0]
+
+      expectTypeOf<{ header: { Accept: 'application/vnd.example.v10+json' } }>().toExtend<PrefixedArgs>()
+      expectTypeOf<{ header: { Accept: 'application/vnd.example.v100+json' } }>().not.toExtend<PrefixedArgs>()
+    })
+  })
+
+  describe('parameter', () => {
+    const app = versioning({
+      versions: { v1, v2 },
+      defaultVersion: 'v2',
+      strategy: {
+        type: 'mediaType',
+        parameter: 'version',
+        onError: (context) => context.text('bad', HttpStatus.BAD_REQUEST),
+      },
+    })
+    const client = hc<typeof app>('http://localhost')
+    type Args = Parameters<typeof client.posts.$get>[0]
+
+    test('requires an Accept header with the version parameter of a registered version', () => {
+      expectTypeOf<{ header: { Accept: 'application/json; version=v2' } }>().toExtend<Args>()
+      expectTypeOf<{ header: { Accept: 'application/json;version=v2' } }>().toExtend<Args>()
+      expectTypeOf<{ header: { Accept: 'application/json; charset=utf-8; version=v2' } }>().toExtend<Args>()
+      expectTypeOf<{ header: { Accept: 'application/json; version=v2, text/html' } }>().toExtend<Args>()
+      expectTypeOf<{ header: { Accept: 'application/json; version=v3' } }>().not.toExtend<Args>()
+      expectTypeOf<{ header: { Accept: 'application/json; api=v2' } }>().not.toExtend<Args>()
+      expectTypeOf<{ header: { Accept: 'application/vnd.example.v2+json' } }>().not.toExtend<Args>()
+    })
+  })
+})
+
+describe('subdomain schema', () => {
+  const { v1, v2 } = createVersionApps()
+  const app = versioning({ versions: { v1, v2 }, defaultVersion: 'v2', strategy: { type: 'subdomain' } })
+  // The version is picked through the base URL, e.g. `hc<typeof app>('http://v1.api.example.com')`.
+  const client = hc<typeof app>('http://v1.localhost')
+
+  test('serves all versions on the same paths without extra input', () => {
+    // @ts-expect-error versions are not mounted under their key
+    void client.v1
+    expectTypeOf<InferResponseType<typeof client.users.$post>>().toEqualTypeOf<{ version: number; created: true }>()
+    expectTypeOf<InferResponseType<typeof client.posts.$get>>().toEqualTypeOf<{ version: number; posts: string[] }>()
+    expectTypeOf<undefined>().toExtend<Parameters<typeof client.posts.$get>[0]>()
+  })
+})
+
+describe('VersionErrorInfo', () => {
+  test('narrows strategy to the selector strategy types', () => {
+    expectTypeOf<VersionErrorInfo['strategy']>().toEqualTypeOf<'query' | 'header' | 'mediaType' | 'subdomain'>()
   })
 })
 

@@ -1,6 +1,23 @@
 import type { Context } from 'hono'
 
 /**
+ * Defines the supported strategies for resolving or exposing an API version.
+ *
+ * The selected strategy determines where version information is expected to appear
+ * in a request, such as in the request URI, query string, header, media type, or
+ * subdomain.
+ */
+export type VersioningStrategyType = 'uri' | 'query' | 'header' | 'mediaType' | 'subdomain'
+
+/**
+ * Represents the versioning strategy configuration used by selectors.
+ *
+ * This type includes all versioning strategy options except URI-based versioning,
+ * ensuring selector-specific version resolution is limited to supported strategies.
+ */
+export type SelectorVersioningStrategyType = Exclude<VersioningStrategyType, 'uri'>
+
+/**
  * Defines the common contract for an API versioning strategy.
  *
  * A versioning strategy determines where version information is expected to be
@@ -10,10 +27,9 @@ import type { Context } from 'hono'
  */
 export interface BaseVersioningStrategy {
   /**
-   * Specifies where the value is applied or resolved, such as a URI component,
-   * query parameter, or request header.
+   * Specifies the versioning strategy to apply.
    */
-  type: 'uri' | 'query' | 'header'
+  type: VersioningStrategyType
 
   /**
    * Indicates whether to use the default redirect behavior when no explicit redirect handling is provided.
@@ -39,8 +55,8 @@ export type VersionErrorReason =
  * after reading version information from a supported request source.
  */
 export type VersionErrorInfo = VersionErrorReason & {
-  strategy: 'header' | 'query'
-  name: string // Header or query name that was read, e.g. 'X-API-Version'
+  strategy: SelectorVersioningStrategyType
+  name: string // Header or query name that was read, e.g. 'X-API-Version', 'version', 'Accept', 'Host' or 'X-Forwarded-Host'
   available: string[] // Registered version keys, e.g. ['v1', 'v2']
 }
 
@@ -123,30 +139,105 @@ export interface HeaderVersioningStrategy extends BaseSelectorVersioningStrategy
 }
 
 /**
- * Defines the supported strategies for resolving an API version from an incoming request selector.
- *
- * A selector-based versioning strategy determines the requested version from either query
- * parameters or request headers, depending on the configured strategy implementation.
+ * Represents a vendor-specific media type identifier.
  */
-export type SelectorVersioningStrategy = QueryVersioningStrategy | HeaderVersioningStrategy
+export interface VendorMediaType {
+  /**
+   * The vendor name, e.g. `example` for `Accept: application/vnd.example.v2+json`.
+   */
+  vendor: string
+  parameter?: never
+}
+
+/**
+ * Represents a parameter-specific media type identifier.
+ */
+export interface ParameterMediaType {
+  vendor?: never
+  /**
+   * The media type parameter name, e.g. `version` for `Accept: application/json; version=v2`.
+   */
+  parameter: string
+}
+
+/**
+ * Represents a media type that is identified either by a vendor-specific media type
+ * or by a media type with additional parameters.
+ *
+ * Use this type when a value may conform to either supported media type form.
+ */
+export type VendorOrParameterMediaType = VendorMediaType | ParameterMediaType
+
+/**
+ * Defines a versioning strategy that resolves API versions from the request
+ * media type.
+ *
+ * Combines selector-based versioning behavior with media type matching rules
+ * based on vendor-specific media types or media type parameters. This strategy
+ * is intended for APIs where version negotiation is performed through media
+ * negotiation headers rather than through the URL, query string, or a dedicated
+ * version header.
+ */
+export type MediaTypeVersioningStrategy = BaseSelectorVersioningStrategy &
+  VendorOrParameterMediaType & {
+    type: 'mediaType'
+  }
+
+/**
+ * Defines a versioning strategy that resolves API versions from the subdomain of the request host.
+ *
+ * With `baseDomain`, the version is the label directly in front of it, e.g. `v1` in `v1.api.example.com`.
+ * Without it, the version is the leftmost label of a host with at least three labels. IP addresses never
+ * resolve to a version.
+ */
+export interface SubDomainVersioningStrategy extends BaseSelectorVersioningStrategy {
+  /**
+   * Identifies the strategy as a subdomain type.
+   */
+  type: 'subdomain'
+
+  /**
+   * The base domain used as the root host for resolving or constructing domain-related values.
+   */
+  baseDomain?: string
+
+  /**
+   * Determines whether the host value should be trusted from forwarding headers, such as `X-Forwarded-Host`.
+   *
+   * When disabled or omitted, the direct request host is used instead.
+   */
+  trustForwardedHost?: boolean
+}
+
+/**
+ * Defines the supported strategies for resolving an API version from an incoming request selector.
+ */
+export type SelectorVersioningStrategy =
+  | QueryVersioningStrategy
+  | HeaderVersioningStrategy
+  | MediaTypeVersioningStrategy
+  | SubDomainVersioningStrategy
 
 /**
  * Defines the supported strategies for resolving an API version from an incoming request.
- *
- * A version may be supplied through the request URI, a query parameter, or a request header,
- * depending on the selected strategy implementation.
  */
-export type VersioningStrategy = UriVersioningStrategy | QueryVersioningStrategy | HeaderVersioningStrategy
+export type VersioningStrategy = UriVersioningStrategy | SelectorVersioningStrategy
 
 /**
- * The `strategy` option as `versioning()` accepts it. `type` and the header/query name are separate type
- * parameters so they're inferred as literals even when `onError` is written inline with untyped parameters.
+ * The `strategy` option as `versioning()` accepts it. `type`, the header/query/parameter name and the vendor are
+ * separate type parameters so they're inferred as literals even when `onError` is written inline with untyped
+ * parameters.
  */
 export type InferableVersioningStrategy<
   TType extends VersioningStrategy['type'],
   TName extends string,
+  TVendor extends string = never,
 > = TType extends 'header'
   ? HeaderVersioningStrategy & { type: TType; headerName?: TName }
   : TType extends 'query'
     ? QueryVersioningStrategy & { type: TType; queryName?: TName }
-    : UriVersioningStrategy & { type: TType }
+    : TType extends 'mediaType'
+      ? MediaTypeVersioningStrategy & { type: TType; parameter?: TName; vendor?: TVendor }
+      : TType extends 'subdomain'
+        ? SubDomainVersioningStrategy & { type: TType }
+        : UriVersioningStrategy & { type: TType }
