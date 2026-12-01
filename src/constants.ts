@@ -15,7 +15,14 @@ export const HttpStatus = {
   NOT_FOUND: 404,
   GONE: 410,
   IM_A_TEAPOT: 418,
-} as const satisfies Record<string, ContentfulStatusCode>
+} as const
+
+/**
+ * Compile-time check that every `HttpStatus` value is a status code Hono accepts for a response with a body.
+ * Not an inline `satisfies` on the declaration above, because JSR treats that as a slow type.
+ */
+type AssertContentfulStatusCodes<Codes extends Record<string, ContentfulStatusCode>> = Codes
+type _HttpStatusCheck = AssertContentfulStatusCodes<typeof HttpStatus>
 
 export const MIN_INITIALIZER_HTTP_STATUS_CODE = 200
 export const MAX_INITIALIZER_HTTP_STATUS_CODE = 599
